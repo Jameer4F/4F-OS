@@ -489,17 +489,17 @@ bool readType4Ndef(String &displayText, String &resultStatus) {
     const uint8_t typeLength = message[pos++];
     uint32_t payloadLength = 0;
     if (sr) {
-      if (pos >= ndefLength) return false;
+      if (pos >= ndefLength) { resultStatus = "TYPE 4 NDEF SHORT LENGTH TRUNCATED"; return false; }
       payloadLength = message[pos++];
     } else {
-      if (pos + 4 > ndefLength) return false;
+      if (pos + 4 > ndefLength) { resultStatus = "TYPE 4 NDEF LONG LENGTH TRUNCATED"; return false; }
       payloadLength = ((uint32_t)message[pos] << 24) | ((uint32_t)message[pos+1] << 16) |
                       ((uint32_t)message[pos+2] << 8) | message[pos+3];
       pos += 4;
     }
     uint8_t idLength = 0;
     if (il) {
-      if (pos >= ndefLength) return false;
+      if (pos >= ndefLength) { resultStatus = "TYPE 4 NDEF ID LENGTH TRUNCATED"; return false; }
       idLength = message[pos++];
     }
     if ((uint32_t)pos + typeLength + idLength + payloadLength > ndefLength) {
@@ -541,6 +541,10 @@ bool readType4Ndef(String &displayText, String &resultStatus) {
   }
   if (!sawEnd) {
     resultStatus = "TYPE 4 NDEF END MISSING";
+    return false;
+  }
+  if (pos != ndefLength) {
+    resultStatus = "TYPE 4 NDEF TRAILING DATA";
     return false;
   }
   if (!found) displayText = "OTHER NDEF RECORD";
