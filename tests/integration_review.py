@@ -28,6 +28,10 @@ checks = {
     'PlatformIO includes NFC dependency': 'adafruit/Adafruit PN532' in ini,
     'PlatformIO includes IR dependency': 'crankyoldgit/IRremoteESP8266' in ini,
     'no radio transmit helper introduced': all(x not in util for x in ['startTransmit','writePayload','startFastWrite','sendPacket']),
+    'settings submenu is reachable from utilities hub': 'case 7:page=SETTINGS_PAGE' in util,
+    'settings includes device and peripheral status': all(x in util for x in ['DEVICE_INFO_VIEW','MODULE_STATUS_VIEW','ESP.getFreeHeap()','PN532 NFC: ','CC1101: ','NRF24: ']),
+    'settings reports runtime memory and SDK metrics': all(x in util for x in ['ESP.getPsramSize()','ESP.getFlashChipSize()','ESP.getSdkVersion()']),
+    'settings navigation returns to utility hub': 'if(page==SETTINGS_PAGE){if(settingsView!=SETTINGS_MENU)' in util,
 }
 for name, ok in checks.items():
     print(('PASS' if ok else 'FAIL') + ': ' + name)
