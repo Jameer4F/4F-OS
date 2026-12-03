@@ -193,7 +193,7 @@ void initNfc() {
 // Read a bounded NDEF TLV from NFC Forum Type 2 tags only.
 // This path performs read commands only; it does not authenticate or write.
 bool readType2Ndef(String &displayText, String &resultStatus) {
-  // Read the Type 2 Capability Container to learn the declared data area.
+  // Type 2 Capability Container: magic, mapping version, data-area size, read/write access.
   uint8_t cc[4] = {0};
   if (!nfc.mifareultralight_ReadPage(3, cc)) {
     resultStatus = "TYPE 2 CC READ FAILED";
@@ -203,44 +203,72 @@ bool readType2Ndef(String &displayText, String &resultStatus) {
     resultStatus = "NOT A TYPE 2 NDEF TAG";
     return false;
   }
+  const uint8_t mappingMajor = cc[1] >> 4;
+  if (mappingMajor == 0 || mappingMajor > 2) {
+    resultStatus = "TYPE 2 MAPPING VERSION UNSUPPORTED";
+    return false;
+  }
+  if (cc[3] != 0x00) {
+    resultStatus = "TYPE 2 DATA AREA NOT READABLE";
+    return false;
+  }
   const uint16_t declaredBytes = (uint16_t)cc[2] * 8;
   const uint16_t boundedBytes = min((uint16_t)192, declaredBytes);
-  const uint8_t pageCount = (boundedBytes + 3) / 4;
-  if (pageCount == 0) {
+  if (boundedBytes == 0) {
     resultStatus = "EMPTY TYPE 2 DATA AREA";
     return false;
   }
+
   uint8_t data[192] = {0};
-  for (uint8_t page = 0; page < pageCount; ++page) {
+  const uint16_t pageCount = (boundedBytes + 3) / 4;
+  for (uint16_t page = 0; page < pageCount; ++page) {
     uint8_t block[4] = {0};
     if (!nfc.mifareultralight_ReadPage((uint8_t)(4 + page), block)) {
       resultStatus = "TYPE 2 READ INCOMPLETE";
       return false;
     }
-    memcpy(&data[page * 4], block, 4);
+    const uint16_t offset = page * 4;
+    const uint8_t copyCount = (uint8_t)min((uint16_t)4, (uint16_t)(boundedBytes - offset));
+    memcpy(data + offset, block, copyCount);
   }
 
-  uint16_t pos = 0, messageLength = 0;
+  uint16_t pos = 0;
+  uint16_t messageLength = 0;
   bool foundTlv = false;
   while (pos < boundedBytes) {
     const uint8_t type = data[pos++];
-    if (type == 0x00) continue;
-    if (type == 0xFE || pos >= boundedBytes) break;
+    if (type == 0x00) continue; // NULL TLV
+    if (type == 0xFE) break;    // Terminator TLV
+    if (pos >= boundedBytes) {
+      resultStatus = "TYPE 2 TLV LENGTH MISSING";
+      return false;
+    }
     uint16_t length = data[pos++];
     if (length == 0xFF) {
-      if (pos + 1 >= boundedBytes) break;
+      if ((uint16_t)(boundedBytes - pos) < 2) {
+        resultStatus = "TYPE 2 EXTENDED TLV LENGTH TRUNCATED";
+        return false;
+      }
       length = ((uint16_t)data[pos] << 8) | data[pos + 1];
       pos += 2;
     }
-    if (length > boundedBytes - pos) {
-      resultStatus = "NDEF EXCEEDS TAG READ LIMIT";
+    if (length > (uint16_t)(boundedBytes - pos)) {
+      resultStatus = "TYPE 2 TLV EXCEEDS READ LIMIT";
       return false;
     }
-    if (type == 0x03) { messageLength = length; foundTlv = true; break; }
+    if (type == 0x03) {
+      messageLength = length;
+      foundTlv = true;
+      break;
+    }
     pos += length;
   }
-  if (!foundTlv || messageLength == 0) {
+  if (!foundTlv) {
     resultStatus = "NO NDEF MESSAGE FOUND";
+    return false;
+  }
+  if (messageLength == 0) {
+    resultStatus = "EMPTY NDEF MESSAGE";
     return false;
   }
 
@@ -250,6 +278,10 @@ bool readType2Ndef(String &displayText, String &resultStatus) {
   bool foundSupportedRecord = false;
   uint8_t recordCount = 0;
   while (pos < messageEnd) {
+    if (messageEnd - pos < 2) {
+      resultStatus = "NDEF RECORD HEADER TRUNCATED";
+      return false;
+    }
     const uint8_t header = data[pos++];
     const bool messageBegin = (header & 0x80) != 0;
     const bool messageEndFlag = (header & 0x40) != 0;
@@ -257,25 +289,33 @@ bool readType2Ndef(String &displayText, String &resultStatus) {
     const bool shortRecord = (header & 0x10) != 0;
     const bool hasId = (header & 0x08) != 0;
     const uint8_t tnf = header & 0x07;
-    if (chunked || messageBegin != firstRecord) {
+    if (chunked || messageBegin != firstRecord || tnf == 0x07) {
       resultStatus = "UNSUPPORTED OR INVALID NDEF RECORD";
       return false;
     }
-    if (pos >= messageEnd) { resultStatus = "INVALID NDEF RECORD"; return false; }
     const uint8_t typeLength = data[pos++];
     uint32_t payloadLength = 0;
     if (shortRecord) {
-      if (pos >= messageEnd) { resultStatus = "INVALID NDEF RECORD"; return false; }
+      if (pos >= messageEnd) {
+        resultStatus = "NDEF SHORT LENGTH TRUNCATED";
+        return false;
+      }
       payloadLength = data[pos++];
     } else {
-      if (pos + 3 >= messageEnd) { resultStatus = "INVALID NDEF RECORD"; return false; }
+      if (messageEnd - pos < 4) {
+        resultStatus = "NDEF LONG LENGTH TRUNCATED";
+        return false;
+      }
       payloadLength = ((uint32_t)data[pos] << 24) | ((uint32_t)data[pos + 1] << 16) |
                       ((uint32_t)data[pos + 2] << 8) | data[pos + 3];
       pos += 4;
     }
     uint8_t idLength = 0;
     if (hasId) {
-      if (pos >= messageEnd) { resultStatus = "INVALID NDEF RECORD"; return false; }
+      if (pos >= messageEnd) {
+        resultStatus = "NDEF ID LENGTH TRUNCATED";
+        return false;
+      }
       idLength = data[pos++];
     }
     if ((uint32_t)pos + typeLength + idLength + payloadLength > messageEnd) {
@@ -346,6 +386,10 @@ bool readType2Ndef(String &displayText, String &resultStatus) {
     resultStatus = "NDEF END RECORD MISSING";
     return false;
   }
+  if (pos != messageEnd) {
+    resultStatus = "NDEF TRAILING DATA";
+    return false;
+  }
   if (foundSupportedRecord) {
     resultStatus += String(" / ") + String(recordCount) + " RECORDS";
     return true;
@@ -354,7 +398,6 @@ bool readType2Ndef(String &displayText, String &resultStatus) {
   displayText = "OTHER RECORD TYPE";
   return true;
 }
-
 
 bool nfcApdu(const uint8_t *command, uint8_t commandLength, uint8_t *response, uint8_t &responseLength) {
   responseLength = 40;
@@ -617,16 +660,16 @@ void Utilities::draw(TFT_eSPI&t){if(page==HUB){header(t,"SELECT MODULE");for(int
 const char*title=page==WIFI_PAGE?"WI-FI":page==BT_PAGE?"BLUETOOTH":page==NFC_PAGE?"NFC":page==IR_PAGE?"INFRARED":page==CC_PAGE?"CC1101":page==NRF_PAGE?"NRF24":page==SD_PAGE?"SD CARD":"SETTINGS";header(t,title);t.setTextColor(TFT_WHITE,TFT_BLACK);
 if(page==NFC_PAGE){
   t.setTextColor(TFT_WHITE,TFT_BLACK);
-  t.drawString(nfcReady?"PLACE TAG NEAR READER":"CHECK PN532 CONNECTION",8,58,1);
+  t.drawString(nfcReady?"PN532 READY - PLACE TAG":"CHECK PN532 CONNECTION",8,53,1);
   t.setTextColor(TFT_CYAN,TFT_BLACK);
-  t.drawString(nfcTagPresent?"TAG UID:":(nfcUidText=="NO TAG READ"?"TAG STATUS:":"LAST UID:"),8,84,2);
+  t.drawString(nfcTagPresent?"TAG UID:":(nfcUidText=="NO TAG READ"?"TAG STATUS:":"LAST UID:"),8,69,1);
   t.setTextColor(TFT_WHITE,TFT_BLACK);
-  t.drawString(nfcUidText.substring(0,22),8,111,2);
+  t.drawString(nfcUidText.substring(0,24),8,82,1);
   t.setTextColor(TFT_CYAN,TFT_BLACK);
-  t.drawString(nfcNdefStatus.substring(0,38),8,119,1);
+  t.drawString(nfcNdefStatus.substring(0,40),8,101,1);
   t.setTextColor(TFT_WHITE,TFT_BLACK);
-  t.drawString(nfcNdefText.substring(0,38),8,135,1);
-  t.drawString(nfcNdefText.length()>38?nfcNdefText.substring(38,76):"",8,146,1);
+  t.drawString(nfcNdefText.substring(0,40),8,118,1);
+  t.drawString(nfcNdefText.length()>40?nfcNdefText.substring(40,80):"",8,132,1);
   t.setTextColor(0x7BEF,TFT_BLACK);
   t.drawString("TYPE 2 / TYPE 4A - READ ONLY",8,t.height()-13,1);
   return;
