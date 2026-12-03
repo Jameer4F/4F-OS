@@ -1,0 +1,302 @@
+#include "utilities.h"
+#include "board_config.h"
+#include <WiFi.h>
+#include <Wire.h>
+#include <SPI.h>
+#include <SD.h>
+#include <NimBLEDevice.h>
+#include <Adafruit_PN532.h>
+#include <IRrecv.h>
+#include <IRutils.h>
+#include <cstring>
+namespace {
+enum Page:uint8_t{HUB,WIFI_PAGE,BT_PAGE,NFC_PAGE,IR_PAGE,CC_PAGE,NRF_PAGE,SD_PAGE,SETTINGS_PAGE};
+Page page=HUB; int cursor=0; bool opened=false,scanActive=false,sdReady=false; int networkCount=-1; String statusText="SELECT A UTILITY"; String fileNames[8]; uint8_t fileCount=0;
+constexpr uint8_t BLE_LIMIT=5;
+struct BleEntry { char key[18]; char name[25]; int rssi; };
+BleEntry bleEntries[BLE_LIMIT]{};
+uint8_t bleCount=0;
+NimBLEScan* bleScanner=nullptr;
+bool bleInitialized=false;
+Adafruit_PN532 nfc(Board::PN532_IRQ, Board::PN532_RESET, &Wire);
+bool nfcReady=false;
+bool nfcTagPresent=false;
+uint32_t nfcLastPoll=0;
+String nfcUidText="NO TAG READ";
+constexpr uint16_t IR_CAPTURE_MAX=160;
+IRrecv* irReceiver=nullptr;
+decode_results irResults;
+uint16_t irDurations[IR_CAPTURE_MAX]{};
+uint16_t irDurationCount=0;
+bool irReady=false;
+bool irCaptured=false;
+uint32_t irLastPoll=0;
+bool cc1101Checked=false;
+bool cc1101Present=false;
+bool nrf24Checked=false;
+bool nrf24Responding=false;
+uint8_t nrf24Status=0xFF;
+String nrf24Diagnostic="NOT CHECKED";
+uint8_t cc1101Partnum=0xFF, cc1101Version=0xFF;
+String cc1101Status="NOT CHECKED";
+String irStatus="IR RECEIVER NOT STARTED";
+String irProtocol="UNKNOWN";
+portMUX_TYPE bleMux=portMUX_INITIALIZER_UNLOCKED;
+class LocalBleCallbacks final : public NimBLEScanCallbacks {
+  void onResult(const NimBLEAdvertisedDevice* device) override {
+    if (!device) return;
+    const std::string address=device->getAddress().toString();
+    const std::string advertisedName=device->getName();
+    portENTER_CRITICAL(&bleMux);
+    int slot=-1;
+    for (uint8_t i=0;i<bleCount;i++) if (strncmp(bleEntries[i].key,address.c_str(),sizeof(bleEntries[i].key))==0) { slot=i; break; }
+    if (slot<0 && bleCount<BLE_LIMIT) slot=bleCount++;
+    if (slot>=0) {
+      strncpy(bleEntries[slot].key,address.c_str(),sizeof(bleEntries[slot].key)-1);
+      bleEntries[slot].key[sizeof(bleEntries[slot].key)-1]='\0';
+      const char* label=advertisedName.empty()?"(unnamed device)":advertisedName.c_str();
+      strncpy(bleEntries[slot].name,label,sizeof(bleEntries[slot].name)-1);
+      bleEntries[slot].name[sizeof(bleEntries[slot].name)-1]='\0';
+      bleEntries[slot].rssi=device->getRSSI();
+    }
+    portEXIT_CRITICAL(&bleMux);
+  }
+} bleCallbacks;
+void startBleScan() {
+  if (!bleInitialized) {
+    NimBLEDevice::init("");
+    bleScanner=NimBLEDevice::getScan();
+    bleScanner->setScanCallbacks(&bleCallbacks,false);
+    bleScanner->setActiveScan(false); // passive advertisements only
+    bleScanner->setInterval(100);
+    bleScanner->setWindow(60);
+    bleScanner->setMaxResults(0); // keep only our small in-memory display list
+    bleInitialized=true;
+  }
+  portENTER_CRITICAL(&bleMux); bleCount=0; memset(bleEntries,0,sizeof(bleEntries)); portEXIT_CRITICAL(&bleMux);
+  cursor=0;
+  scanActive=bleScanner->start(15000,false,true);
+  statusText=scanActive?"PASSIVE BLE SCAN - 15 SEC":"BLE SCAN START FAILED";
+}
+void stopBleScan() { if (bleScanner && bleScanner->isScanning()) bleScanner->stop(); scanActive=false; }
+// Read-only CC1101 status-register probe. No strobe commands, configuration writes,
+// packet handling, or RF transmission are issued by this diagnostic.
+uint8_t readCc1101StatusRegister(uint8_t address) {
+  SPI.beginTransaction(SPISettings(500000, MSBFIRST, SPI_MODE0));
+  digitalWrite(Board::CC1101_CS, LOW);
+  // CC1101 signals CHIP_RDYn by holding MISO high while its SPI interface is busy.
+  // Bound the wait so an absent module cannot stall the UI indefinitely.
+  const uint32_t waitStart = millis();
+  while (digitalRead(Board::DISPLAY_MISO) == HIGH && millis() - waitStart < 20) delayMicroseconds(10);
+  uint8_t value = 0xFF;
+  if (digitalRead(Board::DISPLAY_MISO) == LOW) {
+    SPI.transfer((address & 0x3F) | 0xC0); // status register read
+    value = SPI.transfer(0x00);
+  }
+  digitalWrite(Board::CC1101_CS, HIGH);
+  SPI.endTransaction();
+  return value;
+}
+void checkCc1101() {
+  // Explicitly deselect all devices sharing the SPI bus before probing the CC1101.
+  pinMode(Board::CC1101_CS, OUTPUT);
+  pinMode(Board::NRF24_CS, OUTPUT);
+  pinMode(Board::SD_CS, OUTPUT);
+  pinMode(Board::DISPLAY_CS, OUTPUT);
+  digitalWrite(Board::CC1101_CS, HIGH);
+  digitalWrite(Board::NRF24_CS, HIGH);
+  digitalWrite(Board::SD_CS, HIGH);
+  digitalWrite(Board::DISPLAY_CS, HIGH);
+  // The display/SD share this SPI bus; initialize the documented bus pins.
+  SPI.begin(Board::DISPLAY_SCLK, Board::DISPLAY_MISO, Board::DISPLAY_MOSI);
+  delay(2);
+  cc1101Partnum = readCc1101StatusRegister(0x30);
+  cc1101Version = readCc1101StatusRegister(0x31);
+  cc1101Checked = true;
+  // A floating/unresponsive bus commonly returns 0xFF. Avoid claiming detection
+  // solely from arbitrary register values; show the raw bytes for diagnosis.
+  cc1101Present = (cc1101Partnum != 0xFF && cc1101Version != 0xFF);
+  cc1101Status = cc1101Present ? "STATUS REGISTERS RESPOND" : "NO VALID RESPONSE";
+}
+// Read-only nRF24 STATUS-register probe. R_REGISTER is read-only; CE is held low
+// and no payload, transmit, retry, or configuration-write command is issued.
+uint8_t readNrf24Status() {
+  // Keep every other device on the shared SPI bus deselected.
+  pinMode(Board::NRF24_CE, OUTPUT);
+  digitalWrite(Board::NRF24_CE, LOW);
+  pinMode(Board::NRF24_CS, OUTPUT);
+  pinMode(Board::CC1101_CS, OUTPUT);
+  pinMode(Board::SD_CS, OUTPUT);
+  pinMode(Board::DISPLAY_CS, OUTPUT);
+  digitalWrite(Board::NRF24_CS, HIGH);
+  digitalWrite(Board::CC1101_CS, HIGH);
+  digitalWrite(Board::SD_CS, HIGH);
+  digitalWrite(Board::DISPLAY_CS, HIGH);
+  SPI.begin(Board::DISPLAY_SCLK, Board::DISPLAY_MISO, Board::DISPLAY_MOSI);
+  SPI.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(Board::NRF24_CS, LOW);
+  const uint8_t status = SPI.transfer(0x07); // R_REGISTER | STATUS
+  SPI.transfer(0xFF); // clock out remaining response; no write command
+  digitalWrite(Board::NRF24_CS, HIGH);
+  SPI.endTransaction();
+  return status;
+}
+void checkNrf24() {
+  nrf24Status = readNrf24Status();
+  nrf24Checked = true;
+  // Preserve raw status for diagnosis. 0xFF/0x00 usually indicate an
+  // unresponsive or floating bus; only call other values a response.
+  nrf24Responding = (nrf24Status != 0xFF && nrf24Status != 0x00);
+  nrf24Diagnostic = nrf24Responding ? "STATUS REGISTER RESPONDS" : "NO VALID RESPONSE";
+}
+void initIr() {
+  if (!irReceiver) irReceiver=new IRrecv(Board::IR_RX, 1024, 50, true);
+  irReceiver->enableIRIn();
+  irReady=true;
+  irCaptured=false;
+  irDurationCount=0;
+  irStatus="LISTENING - PRESS REMOTE BUTTON";
+  irLastPoll=0;
+}
+void pollIr() {
+  if (!irReady || !irReceiver || millis()-irLastPoll<20) return;
+  irLastPoll=millis();
+  if (!irReceiver->decode(&irResults)) return;
+  irDurationCount=0;
+  const uint16_t available=irResults.rawlen>1 ? irResults.rawlen-1 : 0;
+  const uint16_t limit=min((uint16_t)IR_CAPTURE_MAX,available);
+  for (uint16_t i=1;i<=limit;i++) {
+    uint32_t us=(uint32_t)irResults.rawbuf[i]*kRawTick;
+    irDurations[irDurationCount++]=(uint16_t)min(us,(uint32_t)65535);
+  }
+  irProtocol=typeToString(irResults.decode_type).c_str();
+  irCaptured=irDurationCount>0;
+  irStatus=irCaptured?String("CAPTURED ")+String(irDurationCount)+" TIMINGS":"NO USABLE SIGNAL";
+  irReceiver->resume();
+}
+void initNfc() {
+  Wire.begin(Board::I2C_SDA, Board::I2C_SCL);
+  nfc.begin();
+  const uint32_t version=nfc.getFirmwareVersion();
+  if (!version) { nfcReady=false; statusText="PN532 NOT RESPONDING"; return; }
+  nfcReady=nfc.SAMConfig();
+  if (nfcReady) {
+    nfc.setPassiveActivationRetries(0x01); // short, bounded polling window
+    statusText="READY - PLACE YOUR TAG";
+  } else statusText="PN532 INIT FAILED";
+  nfcTagPresent=false;
+  nfcUidText="NO TAG READ";
+  nfcLastPoll=0;
+}
+void pollNfc() {
+  if (!nfcReady || millis()-nfcLastPoll<300) return;
+  nfcLastPoll=millis();
+  uint8_t uid[7]={0};
+  uint8_t uidLength=0;
+  if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A,uid,&uidLength,80)) {
+    String value;
+    for (uint8_t i=0;i<uidLength;i++) {
+      if (uid[i]<0x10) value+='0';
+      value+=String(uid[i],HEX);
+      if (i+1<uidLength) value+=':';
+    }
+    value.toUpperCase();
+    nfcUidText=value;
+    nfcTagPresent=true;
+    statusText="TAG READ - UID ONLY";
+  } else {
+    nfcTagPresent=false;
+    if (nfcUidText=="NO TAG READ") statusText="READY - PLACE YOUR TAG";
+    else statusText="TAG REMOVED - READY";
+  }
+}
+const char* items[]={"WI-FI DISCOVERY","BLUETOOTH","NFC TAG READER","IR REMOTE","CC1101 STATUS","NRF24 STATUS","SD CARD","UTILITY SETTINGS"};
+void header(TFT_eSPI&t,const char*title){t.fillScreen(TFT_BLACK);t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("4F / UTILITIES",8,5,2);t.drawFastHLine(8,26,t.width()-16,0x39E7);t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString(title,8,32,2);}
+void scanWifi(){WiFi.mode(WIFI_STA);WiFi.disconnect(false,false);networkCount=-1;scanActive=true;if(WiFi.scanNetworks(true,true)==WIFI_SCAN_FAILED){scanActive=false;statusText="SCAN START FAILED";}else statusText="SCANNING LOCAL WI-FI...";}
+void listRoot(){fileCount=0;if(!sdReady)return;File root=SD.open("/");if(!root)return;File f=root.openNextFile();while(f&&fileCount<8){fileNames[fileCount++]=String(f.name());f.close();f=root.openNextFile();}root.close();}
+}
+void Utilities::begin(){page=HUB;cursor=0;opened=true;scanActive=false;networkCount=-1;sdReady=false;}
+bool Utilities::isOpen(){return opened;}
+void Utilities::move(int d){
+int bleVisible=0;
+if(page==BT_PAGE){portENTER_CRITICAL(&bleMux);bleVisible=bleCount;portEXIT_CRITICAL(&bleMux);}
+int n=page==HUB?8:page==WIFI_PAGE&&networkCount>0?min(networkCount,5):page==BT_PAGE&&bleVisible>0?bleVisible:page==SD_PAGE&&fileCount>0?min((int)fileCount,5):1;
+cursor=(cursor+d+n)%n;
+}
+void Utilities::select(){if(page==IR_PAGE){if(!irReady)initIr();else{irCaptured=false;irDurationCount=0;irStatus="LISTENING - PRESS REMOTE BUTTON";}return;}if(page==CC_PAGE){checkCc1101();statusText=cc1101Status;return;}if(page==NRF_PAGE){checkNrf24();statusText=nrf24Diagnostic;return;}if(page==NFC_PAGE){if(!nfcReady)initNfc();else{nfcTagPresent=false;nfcUidText="NO TAG READ";statusText="READY - PLACE YOUR TAG";}return;}if(page==BT_PAGE){if(scanActive){stopBleScan();statusText="SCAN STOPPED";}else startBleScan();return;}if(page!=HUB)return;switch(cursor){case 0:page=WIFI_PAGE;scanWifi();break;case 1:page=BT_PAGE;startBleScan();break;case 2:page=NFC_PAGE;initNfc();break;case 3:page=IR_PAGE;initIr();statusText=irStatus;break;case 4:page=CC_PAGE;statusText="CHECKING CC1101...";checkCc1101();statusText=cc1101Status;break;case 5:page=NRF_PAGE;statusText="CHECKING NRF24...";checkNrf24();statusText=nrf24Diagnostic;break;case 6:page=SD_PAGE;pinMode(Board::CC1101_CS,OUTPUT);pinMode(Board::NRF24_CS,OUTPUT);pinMode(Board::DISPLAY_CS,OUTPUT);digitalWrite(Board::CC1101_CS,HIGH);digitalWrite(Board::NRF24_CS,HIGH);digitalWrite(Board::DISPLAY_CS,HIGH);SPI.begin(Board::DISPLAY_SCLK,Board::DISPLAY_MISO,Board::DISPLAY_MOSI);sdReady=SD.begin(Board::SD_CS,SPI);if(sdReady){listRoot();statusText="READ-ONLY ROOT BROWSER";}else statusText="SD MOUNT FAILED";break;case 7:page=SETTINGS_PAGE;statusText="SAFE UTILITY SETTINGS";break;}cursor=0;}
+void Utilities::back(){if(page==HUB){opened=false;return;}if(page==WIFI_PAGE){WiFi.scanDelete();scanActive=false;}if(page==BT_PAGE)stopBleScan();if(page==IR_PAGE&&irReceiver){irReceiver->disableIRIn();irReady=false;}page=HUB;cursor=0;}
+void Utilities::tick(){
+if(page==WIFI_PAGE&&scanActive){int n=WiFi.scanComplete();if(n>=0){networkCount=n;scanActive=false;statusText=String(n)+" NETWORKS FOUND";}else if(n==WIFI_SCAN_FAILED){scanActive=false;statusText="SCAN FAILED";}}
+if(page==NFC_PAGE)pollNfc();
+if(page==IR_PAGE)pollIr();
+if(page==BT_PAGE&&scanActive&&bleScanner&&!bleScanner->isScanning()){
+  scanActive=false; portENTER_CRITICAL(&bleMux); uint8_t found=bleCount; portEXIT_CRITICAL(&bleMux);
+  statusText=String(found)+" BLE DEVICES FOUND";
+}
+}
+void Utilities::draw(TFT_eSPI&t){if(page==HUB){header(t,"SELECT MODULE");for(int i=0;i<8;i++){int y=45+i*13;if(i==cursor){t.fillRoundRect(5,y-1,t.width()-10,16,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0x7BEF,TFT_BLACK);t.drawString(String(i==cursor?"> ":"  ")+items[i],10,y,1);}t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("ROTATE: MOVE  PRESS: OPEN",8,t.height()-13,1);return;}
+const char*title=page==WIFI_PAGE?"WI-FI":page==BT_PAGE?"BLUETOOTH":page==NFC_PAGE?"NFC":page==IR_PAGE?"INFRARED":page==CC_PAGE?"CC1101":page==NRF_PAGE?"NRF24":page==SD_PAGE?"SD CARD":"SETTINGS";header(t,title);t.setTextColor(TFT_WHITE,TFT_BLACK);
+if(page==NFC_PAGE){
+  t.setTextColor(TFT_WHITE,TFT_BLACK);
+  t.drawString(nfcReady?"PLACE TAG NEAR READER":"CHECK PN532 CONNECTION",8,58,1);
+  t.setTextColor(TFT_CYAN,TFT_BLACK);
+  t.drawString(nfcTagPresent?"TAG UID:":(nfcUidText=="NO TAG READ"?"TAG STATUS:":"LAST UID:"),8,84,2);
+  t.setTextColor(TFT_WHITE,TFT_BLACK);
+  t.drawString(nfcUidText.substring(0,22),8,111,2);
+  t.setTextColor(0x7BEF,TFT_BLACK);
+  t.drawString("READ-ONLY / NO TAG CHANGES",8,t.height()-25,1);
+  t.drawString("PRESS: RESET READ",8,t.height()-13,1);
+  return;
+}
+if(page==BT_PAGE){
+  BleEntry snapshot[BLE_LIMIT]{}; uint8_t count=0;
+  portENTER_CRITICAL(&bleMux); count=bleCount; memcpy(snapshot,bleEntries,sizeof(snapshot)); portEXIT_CRITICAL(&bleMux);
+  if(count==0){t.drawString(scanActive?"LISTENING FOR BLE...":"NO DEVICES FOUND",8,59,2);}
+  for(int i=0;i<count;i++){
+    int y=53+i*19;
+    if(i==cursor){t.fillRoundRect(5,y-1,t.width()-10,17,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0xBDF7,TFT_BLACK);
+    String label=String(snapshot[i].name).substring(0,17)+" "+String(snapshot[i].rssi)+"dBm";
+    t.drawString(label,9,y,1);
+  }
+  t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString(scanActive?"PRESS: STOP SCAN":"PRESS: SCAN AGAIN",8,t.height()-25,1);
+  t.setTextColor(0x7BEF,TFT_BLACK);t.drawString("PASSIVE / LOCAL / NO CONNECT",8,t.height()-13,1);
+  return;
+}
+if(page==CC_PAGE){
+  t.setTextColor(TFT_WHITE,TFT_BLACK);
+  t.drawString(cc1101Checked?cc1101Status:"NOT CHECKED",8,55,1);
+  t.setTextColor(TFT_CYAN,TFT_BLACK);
+  t.drawString(String("PARTNUM: 0x")+String(cc1101Partnum,HEX),8,82,2);
+  t.drawString(String("VERSION: 0x")+String(cc1101Version,HEX),8,108,2);
+  t.setTextColor(0x7BEF,TFT_BLACK);
+  t.drawString("READ-ONLY SPI DIAGNOSTICS",8,t.height()-25,1);
+  t.drawString("NO RF TRANSMIT / NO CONFIG",8,t.height()-13,1);
+  return;
+}
+if(page==NRF_PAGE){
+  t.setTextColor(TFT_WHITE,TFT_BLACK);
+  t.drawString(nrf24Checked?nrf24Diagnostic:"NOT CHECKED",8,55,1);
+  t.setTextColor(TFT_CYAN,TFT_BLACK);
+  t.drawString(String("STATUS: 0x")+String(nrf24Status,HEX),8,83,2);
+  t.setTextColor(0x7BEF,TFT_BLACK);
+  t.drawString("READ-ONLY SPI DIAGNOSTICS",8,t.height()-25,1);
+  t.drawString("PRESS: CHECK AGAIN / NO TX",8,t.height()-13,1);
+  return;
+}
+if(page==IR_PAGE){
+  t.setTextColor(TFT_WHITE,TFT_BLACK);
+  t.drawString(irReady?"POINT YOUR OWN REMOTE":"IR RECEIVER OFF",8,55,1);
+  t.setTextColor(TFT_CYAN,TFT_BLACK);
+  t.drawString(irStatus.substring(0,25),8,79,2);
+  t.setTextColor(0xBDF7,TFT_BLACK);
+  t.drawString(String("PROTOCOL: ")+irProtocol.substring(0,15),8,108,1);
+  t.drawString(String("TIMINGS: ")+String(irDurationCount),8,126,1);
+  t.setTextColor(0x7BEF,TFT_BLACK);
+  t.drawString("LEARN ONLY / NO TRANSMIT",8,t.height()-25,1);
+  t.drawString("PRESS: LEARN AGAIN",8,t.height()-13,1);
+  return;
+}
+if(page==WIFI_PAGE&&networkCount>=0){for(int i=0;i<min(networkCount,5);i++){int y=55+i*19;if(i==cursor){t.fillRoundRect(5,y-1,t.width()-10,17,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0xBDF7,TFT_BLACK);String ssid=WiFi.SSID(i);if(!ssid.length())ssid="<hidden network>";t.drawString(ssid.substring(0,27),10,y,1);}}
+else if(page==SD_PAGE&&sdReady){for(int i=0;i<min((int)fileCount,5);i++){int y=55+i*19;if(i==cursor){t.fillRoundRect(5,y-1,t.width()-10,17,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0xBDF7,TFT_BLACK);t.drawString(fileNames[i].substring(0,27),10,y,1);}}
+else{t.drawString(statusText,8,58,2);t.setTextColor(0x7BEF,TFT_BLACK);if(page==NFC_PAGE)t.drawString("UID READING ENABLED / NDEF LATER",8,88,1);if(page==IR_PAGE)t.drawString("LEARN YOUR OWN REMOTES ONLY",8,88,1);if(page==CC_PAGE)t.drawString("DIAGNOSTICS ONLY - NO TX/REPLAY",8,88,1);if(page==NRF_PAGE)t.drawString("DIAGNOSTICS ONLY - NO PACKET TX",8,88,1);}
+t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("USER BUTTON: BACK",8,t.height()-13,1);}
