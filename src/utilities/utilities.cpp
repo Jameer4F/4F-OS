@@ -719,7 +719,8 @@ bool Utilities::isOpen(){return opened;}
 void Utilities::move(int d){
 int bleVisible=0;
 if(page==BT_PAGE){portENTER_CRITICAL(&bleMux);bleVisible=bleCount;portEXIT_CRITICAL(&bleMux);}
-int n=page==HUB?8:page==WIFI_PAGE&&networkCount>0?min(networkCount,5):page==BT_PAGE&&bleVisible>0?bleVisible:page==SD_PAGE&&!sdViewingText&&fileCount>0?fileCount:1;
+int sdPages=max(1,((int)sdPreview.length()+195)/196);
+int n=page==HUB?8:page==WIFI_PAGE&&networkCount>0?min(networkCount,5):page==BT_PAGE&&bleVisible>0?bleVisible:page==SD_PAGE&&sdViewingText?sdPages:page==SD_PAGE&&fileCount>0?fileCount:1;
 cursor=(cursor+d+n)%n;
 }
 void Utilities::select(){if(page==IR_PAGE){if(!irReady)initIr();else{irCaptured=false;irDurationCount=0;irStatus="LISTENING - PRESS REMOTE BUTTON";}return;}if(page==CC_PAGE){checkCc1101();statusText=cc1101Status;return;}if(page==NRF_PAGE){checkNrf24();statusText=nrf24Diagnostic;return;}if(page==NFC_PAGE){if(!nfcReady)initNfc();else{nfcTagPresent=false;nfcUidText="NO TAG READ";nfcNdefText="NDEF NOT READ";nfcNdefStatus="PLACE A TYPE 2 OR TYPE 4A TAG";statusText="READY - PLACE YOUR TAG";}return;}if(page==BT_PAGE){if(scanActive){stopBleScan();statusText="SCAN STOPPED";}else startBleScan();return;}if(page==SD_PAGE){if(sdReady){if(sdViewingText){statusText="USE BACK TO RETURN TO FILES";}else openSdSelection();}return;}if(page!=HUB)return;switch(cursor){case 0:page=WIFI_PAGE;scanWifi();break;case 1:page=BT_PAGE;startBleScan();break;case 2:page=NFC_PAGE;initNfc();break;case 3:page=IR_PAGE;initIr();statusText=irStatus;break;case 4:page=CC_PAGE;statusText="CHECKING CC1101...";checkCc1101();statusText=cc1101Status;break;case 5:page=NRF_PAGE;statusText="CHECKING NRF24...";checkNrf24();statusText=nrf24Diagnostic;break;case 6:page=SD_PAGE;pinMode(Board::CC1101_CS,OUTPUT);pinMode(Board::NRF24_CS,OUTPUT);pinMode(Board::DISPLAY_CS,OUTPUT);digitalWrite(Board::CC1101_CS,HIGH);digitalWrite(Board::NRF24_CS,HIGH);digitalWrite(Board::DISPLAY_CS,HIGH);SPI.begin(Board::DISPLAY_SCLK,Board::DISPLAY_MISO,Board::DISPLAY_MOSI);sdReady=SD.begin(Board::SD_CS,SPI);sdCurrentPath="/";sdViewingText=false;sdPreview="";if(sdReady)listSdDirectory();else statusText="SD MOUNT FAILED";break;case 7:page=SETTINGS_PAGE;statusText="SAFE UTILITY SETTINGS";break;}cursor=0;}
@@ -815,7 +816,8 @@ if(page==WIFI_PAGE&&networkCount>=0){for(int i=0;i<min(networkCount,5);i++){int 
 else if(page==SD_PAGE&&sdReady){
   if(sdViewingText){
     t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("TEXT PREVIEW / READ ONLY",8,51,1);
-    int start=0;int row=0;
+    int start=min((int)sdPreview.length(),cursor*196);int row=0;
+    if(cursor>0){int nextLine=sdPreview.indexOf('\\n',start);if(nextLine>=0)start=nextLine+1;}
     while(start<(int)sdPreview.length()&&row<7){
       int end=sdPreview.indexOf('\n',start);if(end<0)end=sdPreview.length();
       String line=sdPreview.substring(start,end);
@@ -824,6 +826,8 @@ else if(page==SD_PAGE&&sdReady){
       start=end+1;
     }
     if(sdPreview.length()==0)t.drawString("(EMPTY FILE)",8,70,1);
+    t.setTextColor(TFT_CYAN,TFT_BLACK);
+    t.drawString("ROTATE: SCROLL  BACK: FILES",8,t.height()-13,1);
   }else{
     t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString(sdCurrentPath.substring(0,27),8,50,1);
     int first=max(0,min(cursor-4,(int)fileCount-5));
