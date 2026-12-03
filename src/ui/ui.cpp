@@ -32,11 +32,11 @@ void UI::drawMenu(TFT_eSPI &tft, int menuIndex) {
   const int first = max(0, min(menuIndex - 2, ITEM_COUNT - 4));
   for (int row = 0; row < 4 && first + row < ITEM_COUNT; ++row) {
     const int i = first + row;
-    const int y = 32 + row * 31;
-    GlassUI::glassButton(tft, 8, y, tft.width()-16, 27, i == menuIndex);
+    const int y = 30 + row * 28;
+    GlassUI::glassButton(tft, 8, y, tft.width()-16, 24, i == menuIndex);
     tft.setTextDatum(TL_DATUM);
     tft.setTextColor(i == menuIndex ? GlassUI::TEXT : GlassUI::MUTED, i == menuIndex ? 0x294B : GlassUI::PANEL);
-    tft.drawString(items[i], 18, y+8, 2);
+    tft.drawString(items[i], 18, y+6, 2);
     tft.setTextDatum(TR_DATUM);
     tft.drawString(">", tft.width()-18, y+8, 2);
   }
