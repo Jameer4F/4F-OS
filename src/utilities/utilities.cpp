@@ -11,7 +11,7 @@
 #include <cstring>
 namespace {
 enum Page:uint8_t{HUB,WIFI_PAGE,BT_PAGE,NFC_PAGE,IR_PAGE,CC_PAGE,NRF_PAGE,SD_PAGE,SETTINGS_PAGE};
-Page page=HUB; int cursor=0; bool opened=false,scanActive=false,sdReady=false; int networkCount=-1; String statusText="SELECT A UTILITY"; String fileNames[8]; bool fileIsDir[8]{}; uint32_t fileSizes[8]{}; uint8_t fileCount=0;
+Page page=HUB; int cursor=0; bool opened=false,scanActive=false,sdReady=false; int networkCount=-1; String statusText="SELECT A UTILITY"; String fileNames[16]; bool fileIsDir[16]{}; uint32_t fileSizes[16]{}; uint8_t fileCount=0;
 String sdCurrentPath="/"; bool sdViewingText=false; String sdPreview="";
 constexpr uint8_t BLE_LIMIT=5;
 struct BleEntry { char key[18]; char name[25]; int rssi; };
@@ -657,7 +657,7 @@ void listSdDirectory(){
   File dir=SD.open(sdCurrentPath.c_str(),FILE_READ);
   if(!dir || !dir.isDirectory()){if(dir)dir.close();statusText="FOLDER OPEN FAILED";return;}
   File entry=dir.openNextFile();
-  while(entry && fileCount<8){
+  while(entry && fileCount<16){
     String name=sdBaseName(entry.name());
     if(name.length()){
       fileNames[fileCount]=name;
@@ -684,6 +684,7 @@ void openSdSelection(){
   if(path!="/")path+="/";
   path+=fileNames[cursor];
   if(fileIsDir[cursor]){
+    if(sdCurrentPath.length()+fileNames[cursor].length()+1>96){statusText="FOLDER PATH LIMIT";return;}
     if(sdCurrentPath!="/")sdCurrentPath+="/";
     sdCurrentPath+=fileNames[cursor];
     listSdDirectory();
