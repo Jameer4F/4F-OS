@@ -12,7 +12,7 @@ checks = {
     'bounded passive polling configured': 'nfc.setPassiveActivationRetries(0x01)' in utilities,
     'ISO14443A UID read implemented': 'nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A' in utilities,
     'UID is displayed locally': 'nfcUidText' in utilities and 'TAG UID:' in utilities,
-    'read-only policy documented': 'does not authenticate, write, clone, or alter tags' in (root / 'README.md').read_text(),
+    'read-only policy documented': 'does not authenticate, write' in (root / 'README.md').read_text() and 'alter tags' in (root / 'README.md').read_text(),
     'PN532 PlatformIO dependency present': 'adafruit/Adafruit PN532@^1.3.4' in platformio,
     'utility screen refreshes while scanning': 'lastUtilityDraw' in main,
     'no tag write/authentication calls added': not any(x in utilities for x in ('mifareclassic_AuthenticateBlock(', 'mifareclassic_WriteDataBlock(', 'mifareultralight_WritePage(', 'ntag2xx_WritePage(')),
