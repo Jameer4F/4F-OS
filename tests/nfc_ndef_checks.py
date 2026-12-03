@@ -51,6 +51,30 @@ def validate_records(message):
             return pos == len(message)
     return saw_end
 
+def count_records(message):
+    pos = 0
+    count = 0
+    while pos < len(message):
+        header = message[pos]
+        pos += 1
+        type_len = message[pos]
+        pos += 1
+        if header & 0x10:
+            payload_len = message[pos]
+            pos += 1
+        else:
+            payload_len = int.from_bytes(message[pos:pos+4], "big")
+            pos += 4
+        id_len = 0
+        if header & 0x08:
+            id_len = message[pos]
+            pos += 1
+        pos += type_len + id_len + payload_len
+        count += 1
+        if header & 0x40:
+            break
+    return count
+
 text_record = make_record(1, b"T", b"\x02enHello")
 url_record = make_record(1, b"U", b"\x02example.com")
 two_records = make_record(1, b"X", b"meta", me=False) + make_record(1, b"T", b"\x02enSecond", mb=False)
@@ -63,6 +87,9 @@ checks = {
     "bounds data read to 192 bytes": "min((uint16_t)192, declaredBytes)" in source,
     "supports extended TLV length": "length == 0xFF" in source,
     "parses multiple NDEF records": "firstRecord = false" in source,
+    "continues after supported records": "foundSupportedRecord = true;" in source and "recordCount < 255" in source,
+    "reports total NDEF record count": 'String(recordCount) + " RECORDS"' in source or '" RECORDS"' in source,
+    "keeps NFC display content inside screen": "nfcNdefText.length()>38" in source and "8,181,1" not in source,
     "checks message begin flag": "messageBegin != firstRecord" in source,
     "rejects chunked records": "if (chunked || messageBegin != firstRecord)" in source,
     "supports short and long NDEF records": "if (shortRecord)" in source and "payloadLength = ((uint32_t)data[pos] << 24)" in source,
@@ -73,6 +100,7 @@ checks = {
     "valid short text fixture": validate_records(text_record),
     "valid URL fixture": validate_records(url_record),
     "valid multiple-record fixture": validate_records(two_records),
+    "counts every NDEF record": validate_records(two_records) and count_records(two_records) == 2,
     "valid long-record fixture": validate_records(long_record),
     "rejects truncated fixture": not validate_records(malformed),
     "rejects missing message-end fixture": not validate_records(make_record(1, b"T", b"\x02enNoEnd", me=False)),
