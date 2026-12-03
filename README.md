@@ -121,3 +121,13 @@ Type 4A is not claimed to support Type 4B, protected NDEF files, UTF-16 text, or
 - Binary and unsupported file formats are not opened for preview.
 - Read-only operation: no file writes, deletes, renames, formatting, or directory creation.
 - The browser is bounded to 16 listed entries and a 96-character folder path. Physical SD card and card-format compatibility testing remains pending.
+
+
+### Utility settings and device status
+
+- The utility settings screen now has Device Information, Module Status, and Controls / About sections.
+- Device Information reports the detected ESP chip model, CPU clock, flash size, PSRAM size, free heap, and ESP-IDF SDK version.
+- Module Status reports current software initialization or diagnostic state for SD, PN532/NFC, BLE, IR, CC1101, and nRF24.
+- Controls / About explains encoder and back-button navigation and the local-first, diagnostics-only design.
+- These pages are informational and read-only; they do not change persistent settings or alter stored data.
+- Hardware-specific values and module presence must be confirmed on the physical board.
