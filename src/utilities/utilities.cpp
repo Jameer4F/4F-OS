@@ -247,6 +247,8 @@ bool readType2Ndef(String &displayText, String &resultStatus) {
   const uint16_t messageEnd = pos + messageLength;
   bool firstRecord = true;
   bool sawMessageEnd = false;
+  bool foundSupportedRecord = false;
+  uint8_t recordCount = 0;
   while (pos < messageEnd) {
     const uint8_t header = data[pos++];
     const bool messageBegin = (header & 0x80) != 0;
@@ -297,14 +299,16 @@ bool readType2Ndef(String &displayText, String &resultStatus) {
       }
       const uint16_t textPos = payloadPos + 1 + languageLength;
       const uint32_t textLength = payloadLength - 1 - languageLength;
-      displayText = "";
-      for (uint32_t i = 0; i < textLength && i < 60; ++i) {
-        const uint8_t c = data[textPos + i];
-        if (c >= 0x20 || c >= 0x80) displayText += (char)c;
+      if (!foundSupportedRecord) {
+        displayText = "";
+        for (uint32_t i = 0; i < textLength && i < 60; ++i) {
+          const uint8_t c = data[textPos + i];
+          if (c >= 0x20 || c >= 0x80) displayText += (char)c;
+        }
+        if (!displayText.length()) displayText = "(EMPTY TEXT)";
+        resultStatus = "NDEF TEXT";
+        foundSupportedRecord = true;
       }
-      resultStatus = "NDEF TEXT RECORD";
-      if (!displayText.length()) displayText = "(EMPTY TEXT)";
-      return true;
     }
 
     if (tnf == 0x01 && typeLength == 1 && data[typePos] == 'U' && payloadLength >= 1) {
@@ -318,18 +322,21 @@ bool readType2Ndef(String &displayText, String &resultStatus) {
         "file://", "urn:epc:id:", "urn:epc:tag:", "urn:epc:pat:",
         "urn:epc:raw:", "urn:epc:", "urn:nfc:"
       };
-      const uint8_t prefix = data[payloadPos];
-      displayText = prefix < (sizeof(prefixes) / sizeof(prefixes[0])) ? String(prefixes[prefix]) : String("");
-      for (uint32_t i = 1; i < payloadLength && displayText.length() < 80; ++i) {
-        const uint8_t c = data[payloadPos + i];
-        if (c >= 0x20 && c <= 0x7E) displayText += (char)c;
+      if (!foundSupportedRecord) {
+        const uint8_t prefix = data[payloadPos];
+        displayText = prefix < (sizeof(prefixes) / sizeof(prefixes[0])) ? String(prefixes[prefix]) : String("");
+        for (uint32_t i = 1; i < payloadLength && displayText.length() < 80; ++i) {
+          const uint8_t c = data[payloadPos + i];
+          if (c >= 0x20 && c <= 0x7E) displayText += (char)c;
+        }
+        resultStatus = "NDEF URI";
+        foundSupportedRecord = true;
       }
-      resultStatus = "NDEF URI RECORD";
-      return true;
     }
 
     pos += payloadLength;
     firstRecord = false;
+    if (recordCount < 255) ++recordCount;
     if (messageEndFlag) {
       sawMessageEnd = true;
       break;
@@ -339,7 +346,11 @@ bool readType2Ndef(String &displayText, String &resultStatus) {
     resultStatus = "NDEF END RECORD MISSING";
     return false;
   }
-  resultStatus = "NDEF FOUND - NO TEXT OR URL";
+  if (foundSupportedRecord) {
+    resultStatus += String(" / ") + String(recordCount) + " RECORDS";
+    return true;
+  }
+  resultStatus = String("NDEF ") + String(recordCount) + " RECORDS - NO TEXT OR URL";
   displayText = "OTHER RECORD TYPE";
   return true;
 }
