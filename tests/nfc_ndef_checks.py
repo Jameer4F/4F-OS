@@ -53,7 +53,7 @@ def validate_records(message):
 
 text_record = make_record(1, b"T", b"\x02enHello")
 url_record = make_record(1, b"U", b"\x02example.com")
-two_records = make_record(1, b"X", b"meta", me=False) + make_record(1, b"T", b"\x02enSecond")
+two_records = make_record(1, b"X", b"meta", me=False) + make_record(1, b"T", b"\x02enSecond", mb=False)
 long_record = make_record(1, b"T", b"\x02en" + b"A" * 30, short=False)
 malformed = bytes([0xD1, 1, 8, ord("T"), 0x02, ord("e")])
 
