@@ -7,6 +7,7 @@
 #include "audio/audio.h"
 #include "app/assistant.h"
 #include "ui/ui.h"
+#include "ui/glass.h"
 #include "utilities/utilities.h"
 
 TFT_eSPI tft;
@@ -25,23 +26,23 @@ String statusLine = "READY / LOCAL MODE";
 void drawCurrent() {
   if (screen == Screen::Utilities) Utilities::draw(tft);
   else if (screen == Screen::Menu) UI::drawMenu(tft, menuIndex);
-  else if (screen == Screen::Status) {
-    tft.fillScreen(TFT_BLACK);
-    tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    tft.drawString("DEVICE STATUS", 10, 10, 2);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("ESP32-S3: RUNNING", 12, 55, 2);
-    tft.drawString("MODE: OFFLINE", 12, 85, 2);
-    tft.drawString("VOICE: NOT ENABLED YET", 12, 115, 2);
-    tft.drawString("Use BACK to return", 12, 220, 2);
-  } else if (screen == Screen::Notes || screen == Screen::Settings) {
-    tft.fillScreen(TFT_BLACK);
-    tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    tft.drawString(screen == Screen::Notes ? "LOCAL NOTES" : "SETTINGS", 10, 10, 2);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("This section is planned", 12, 65, 2);
-    tft.drawString("for a later build.", 12, 90, 2);
-    tft.drawString("Press to return", 12, 220, 2);
+  else if (screen == Screen::Status || screen == Screen::Notes || screen == Screen::Settings) {
+    const char *title = screen == Screen::Status ? "DEVICE STATUS" : screen == Screen::Notes ? "LOCAL NOTES" : "SETTINGS";
+    GlassUI::header(tft, title);
+    GlassUI::glassButton(tft, 9, 39, tft.width()-18, 75, true);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(GlassUI::TEXT, 0x294B);
+    if (screen == Screen::Status) {
+      tft.drawString("ESP32-S3  /  READY", 19, 52, 2);
+      tft.drawString("MODE: OFFLINE", 19, 76, 2);
+      tft.setTextColor(GlassUI::MUTED, 0x294B);
+      tft.drawString("VOICE DRIVER: PENDING", 19, 96, 1);
+    } else {
+      tft.drawString(screen == Screen::Notes ? "LOCAL NOTES" : "SYSTEM PREFERENCES", 19, 56, 2);
+      tft.setTextColor(GlassUI::MUTED, 0x294B);
+      tft.drawString("THIS SECTION IS PLANNED", 19, 84, 1);
+    }
+    GlassUI::footer(tft, "PRESS: RETURN");
   } else {
     UI::drawHome(tft, frameNo, mood, statusLine, menuIndex);
   }
