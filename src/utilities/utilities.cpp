@@ -433,6 +433,12 @@ bool readType4Ndef(String &displayText, String &resultStatus) {
     resultStatus = "TYPE 4 CC LENGTH UNSUPPORTED";
     return false;
   }
+  const uint8_t mappingVersion = response[2];
+  const uint16_t maxReadLength = ((uint16_t)response[3] << 8) | response[4];
+  if ((mappingVersion >> 4) < 2 || (mappingVersion >> 4) > 3 || maxReadLength == 0) {
+    resultStatus = "TYPE 4 CC VERSION OR MLE UNSUPPORTED";
+    return false;
+  }
   uint8_t ccData[32] = {0};
   const uint16_t firstCcBytes = min((uint16_t)15, ccLength);
   memcpy(ccData, response, firstCcBytes);
@@ -464,7 +470,7 @@ bool readType4Ndef(String &displayText, String &resultStatus) {
       resultStatus = "TYPE 4 CC TLV TRUNCATED";
       return false;
     }
-    if (tlvType == 0x04 && tlvLength >= 6) {
+    if (tlvType == 0x04 && tlvLength == 6) {
       ndefFileId = ((uint16_t)ccData[p] << 8) | ccData[p + 1];
       maxNdefSize = ((uint16_t)ccData[p + 2] << 8) | ccData[p + 3];
       ndefReadable = ccData[p + 4] == 0x00;
@@ -499,8 +505,9 @@ bool readType4Ndef(String &displayText, String &resultStatus) {
   }
   uint8_t message[192] = {0};
   uint16_t offset = 0;
+  const uint16_t safeReadChunk = min((uint16_t)32, maxReadLength);
   while (offset < ndefLength) {
-    const uint8_t amount = (uint8_t)min((uint16_t)32,(uint16_t)(ndefLength-offset));
+    const uint8_t amount = (uint8_t)min(safeReadChunk,(uint16_t)(ndefLength-offset));
     const uint16_t fileOffset = offset + 2;
     const uint8_t readChunk[] = {0x00,0xB0,(uint8_t)(fileOffset >> 8),(uint8_t)fileOffset,amount};
     responseLength = sizeof(response);
@@ -525,7 +532,7 @@ bool readType4Ndef(String &displayText, String &resultStatus) {
     const bool sr = (header & 0x10) != 0;
     const bool il = (header & 0x08) != 0;
     const uint8_t tnf = header & 7;
-    if (chunked || mb != firstRecord || pos >= ndefLength) {
+    if (chunked || mb != firstRecord || tnf == 0x07 || pos >= ndefLength) {
       resultStatus = "TYPE 4 NDEF RECORD INVALID";
       return false;
     }
@@ -567,9 +574,16 @@ bool readType4Ndef(String &displayText, String &resultStatus) {
       resultStatus = "TYPE 4 NDEF TEXT";
       found = true;
     } else if (!found && tnf == 1 && typeLength == 1 && message[typePos] == 'U' && payloadLength >= 1) {
-      static const char* uriPrefixes[] = {"","http://www.","https://www.","http://","https://","tel:","mailto:"};
+      static const char* uriPrefixes[] = {
+        "", "http://www.", "https://www.", "http://", "https://", "tel:", "mailto:",
+        "ftp://anonymous:anonymous@", "ftp://ftp.", "ftps://", "sftp://", "smb://",
+        "nfs://", "ftp://", "dav://", "news:", "telnet://", "imap:", "rtsp://",
+        "urn:", "pop:", "sip:", "sips:", "tftp:", "btspp://", "btl2cap://",
+        "btgoep://", "tcpobex://", "irdaobex://", "file://", "urn:epc:id:",
+        "urn:epc:tag:", "urn:epc:pat:", "urn:epc:raw:", "urn:epc:", "urn:nfc:"
+      };
       const uint8_t prefix = message[payloadPos];
-      displayText = prefix < 7 ? String(uriPrefixes[prefix]) : String("");
+      displayText = prefix < (sizeof(uriPrefixes) / sizeof(uriPrefixes[0])) ? String(uriPrefixes[prefix]) : String("");
       for (uint32_t i=1;i<payloadLength && displayText.length()<76;i++) {
         const uint8_t c=message[payloadPos+i];
         if (c>=0x20 && c<=0x7E) displayText+=(char)c;
