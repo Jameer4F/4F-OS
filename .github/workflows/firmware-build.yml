@@ -29,6 +29,7 @@ jobs:
           python tests/integration_review.py
           python tests/build_compatibility_checks.py
           python tests/build_pipeline_checks.py
+          python tests/glass_ui_checks.py
       - name: Compile firmware
         run: pio run -e t-embed-cc1101-plus
       - name: Upload firmware artifact
