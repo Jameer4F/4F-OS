@@ -83,6 +83,11 @@ malformed = bytes([0xD1, 1, 8, ord("T"), 0x02, ord("e")])
 
 checks = {
     "reads Type 2 Capability Container": "mifareultralight_ReadPage(3, cc)" in source,
+    "supports Type 4A NDEF application selection": "0xD2,0x76,0x00,0x00,0x85,0x01,0x01" in source,
+    "selects Type 4 capability container": "0xE1,0x03" in source,
+    "selects Type 4 NDEF file from CC": "ndefFileId" in source and "maxNdefSize" in source,
+    "reads Type 4 NDEF with bounded chunks": "ndefLength > 192" in source and "min((uint16_t)32" in source,
+    "uses read-only Type 4 APDUs": "0x00,0xB0" in source and "0x00,0xD6" not in source,
     "validates Type 2 tag magic": "cc[0] != 0xE1" in source,
     "bounds data read to 192 bytes": "min((uint16_t)192, declaredBytes)" in source,
     "supports extended TLV length": "length == 0xFF" in source,
