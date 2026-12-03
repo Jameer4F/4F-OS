@@ -51,6 +51,34 @@ def validate_records(message):
             return pos == len(message)
     return saw_end
 
+def parse_type4_cc(cc):
+    if len(cc) < 7:
+        return None
+    cc_length = int.from_bytes(cc[:2], "big")
+    if cc_length < 7 or cc_length > 32 or cc_length > len(cc):
+        return None
+    pos = 7
+    while pos < cc_length:
+        tlv_type = cc[pos]
+        pos += 1
+        if tlv_type == 0x00:
+            continue
+        if tlv_type == 0xFE:
+            break
+        if pos >= cc_length:
+            return None
+        tlv_length = cc[pos]
+        pos += 1
+        if pos + tlv_length > cc_length:
+            return None
+        if tlv_type == 0x04 and tlv_length >= 6:
+            file_id = int.from_bytes(cc[pos:pos+2], "big")
+            max_size = int.from_bytes(cc[pos+2:pos+4], "big")
+            readable = cc[pos+4] == 0x00
+            return (file_id, max_size, readable)
+        pos += tlv_length
+    return None
+
 def count_records(message):
     pos = 0
     count = 0
@@ -79,6 +107,10 @@ text_record = make_record(1, b"T", b"\x02enHello")
 url_record = make_record(1, b"U", b"\x02example.com")
 two_records = make_record(1, b"X", b"meta", me=False) + make_record(1, b"T", b"\x02enSecond", mb=False)
 long_record = make_record(1, b"T", b"\x02en" + b"A" * 30, short=False)
+valid_type4_cc = bytes([0x00,0x0F,0x20,0x00,0x3B,0x00,0x34,0x04,0x06,0xE1,0x04,0x00,0x40,0x00,0x00])
+extended_type4_cc = bytes([0x00,0x13,0x20,0x00,0x3B,0x00,0x34,0x00,0x04,0x06,0xE1,0x04,0x00,0x40,0x00,0x00,0x00,0x00,0xFE])
+truncated_type4_cc = bytes([0x00,0x0F,0x20,0x00,0x3B,0x00,0x34,0x04,0x08,0xE1,0x04,0x00,0x40,0x00,0x00])
+protected_type4_cc = bytes([0x00,0x0F,0x20,0x00,0x3B,0x00,0x34,0x04,0x06,0xE1,0x04,0x00,0x40,0xFF,0x00])
 malformed = bytes([0xD1, 1, 8, ord("T"), 0x02, ord("e")])
 
 checks = {
@@ -86,6 +118,13 @@ checks = {
     "supports Type 4A NDEF application selection": "0xD2,0x76,0x00,0x00,0x85,0x01,0x01" in source,
     "selects Type 4 capability container": "0xE1,0x03" in source,
     "selects Type 4 NDEF file from CC": "ndefFileId" in source and "maxNdefSize" in source,
+    "reads Type 4 CC files beyond first 15 bytes": "readCcRemainder" in source and "ccData + firstCcBytes" in source,
+    "bounds Type 4 CC TLV parsing": '"TYPE 4 CC TLV TRUNCATED"' in source and "(uint16_t)(p + tlvLength) > ccLength" in source,
+    "checks Type 4 NDEF file read access": "ndefReadable = ccData[p + 4] == 0x00" in source,
+    "parses a valid Type 4 CC fixture": parse_type4_cc(valid_type4_cc) == (0xE104, 64, True),
+    "parses a Type 4 CC with extended TLV layout": parse_type4_cc(extended_type4_cc) == (0xE104, 64, True),
+    "rejects a truncated Type 4 CC TLV": parse_type4_cc(truncated_type4_cc) is None,
+    "recognizes a protected Type 4 NDEF file": parse_type4_cc(protected_type4_cc) == (0xE104, 64, False),
     "reads Type 4 NDEF with bounded chunks": "ndefLength > 192" in source and "min((uint16_t)32" in source,
     "uses read-only Type 4 APDUs": "0x00,0xB0" in source and "0x00,0xD6" not in source,
     "validates Type 2 tag magic": "cc[0] != 0xE1" in source,
