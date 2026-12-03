@@ -54,12 +54,12 @@ LILYGO's T-Embed CC1101 documentation and source repository:
 ## Bruce-style utilities — phase 1
 - Utility hub added to the main menu.
 - Wi-Fi: asynchronous local SSID discovery only; no credentials or automatic connection.
-- NFC: PN532 I2C presence probe at 0x24; tag reading pending.
+- NFC: PN532 ISO14443A UID reading plus read-only Type 2 and Type 4A NDEF text/URI summaries (bounded to 192 bytes).
 - SD: card mount and read-only root directory listing.
 - Bluetooth, IR learning, CC1101 status, and nRF24 status have menu entries with explicit pending states.
 - RF pages are diagnostics-only; no transmission, replay, disruption, or packet injection.
 - Board pin definitions are based on LILYGO T-Embed CC1101 documentation.
-- Not yet compiled with PlatformIO or tested on hardware.
+- Firmware has passed the GitHub Actions PlatformIO build; physical validation on the exact board revision remains pending.
 
 
 ## Bluetooth discovery (utilities phase)
@@ -74,14 +74,16 @@ LILYGO's T-Embed CC1101 documentation and source repository:
 ### NFC tag reader (Phase 3)
 - Uses the onboard PN532 over I2C (SDA 8, SCL 18; IRQ 17; reset 45).
 - Detects ISO14443A tags and displays the UID locally on the screen.
-- Read-only: does not authenticate, write, clone, or alter tags.
-- NDEF content parsing is not included in this phase.
+- Reads Type 2 NDEF TLV data and Type 4A NDEF files using read-only commands.
+- Displays supported UTF-8 text and URI records, plus record counts; unsupported record types are reported.
+- Bounded parsing: at most 192 bytes of NDEF message data; Type 4A reads in chunks up to 32 bytes.
+- Read-only: does not authenticate, write, format, clone, or alter tags.
 - Requires the PN532 hardware to be populated and connected on the exact board revision.
 
 ### Validation notes
-- `tests/utility_source_checks.py` performs source-level integration checks for the NFC reader and screen refresh.
-- A full PlatformIO compile was not possible in the current environment because PlatformIO and the ESP32 toolchain are not installed, and package downloads are unavailable.
-- No physical board or NFC tag was available for hardware testing.
+- GitHub Actions runs source checks, NFC NDEF checks, integration checks, and a PlatformIO ESP32-S3 firmware build.
+- The latest successful firmware build is available from the GitHub Actions run linked in the project repository.
+- Automated checks and compilation do not replace physical validation. No physical T-Embed board or representative NFC tag test has been performed yet.
 
 
 ## Infrared remote learning (Phase 4)
@@ -98,3 +100,15 @@ LILYGO's T-Embed CC1101 documentation and source repository:
 - Type 4A tags: selects the standard NDEF application and Capability Container, discovers the NDEF file, and reads the NDEF message in bounded 32-byte chunks.
 - Type 4A support is read-only and currently limited to ISO14443A activation, public NDEF files, UTF-8 text and URI summaries, and NDEF messages up to 192 bytes. Type 4B, protected files, UTF-16 text, and physical tag validation remain unsupported/unverified.
 - No tag writes, authentication, formatting, or modification are performed.
+
+
+### NFC hardware validation checklist (pending board access)
+1. Confirm the exact T-Embed CC1101 Plus board revision and PN532 presence.
+2. Confirm the PN532 responds over I2C at the documented board wiring.
+3. Test a known Type 2 tag containing a short UTF-8 text record and a URI record.
+4. Test a known Type 4A tag with a public NDEF file, including a message whose CC file extends beyond the initial 15-byte read.
+5. Confirm malformed, oversized, unsupported, and protected NDEF data produce safe error messages without hanging the UI.
+6. Verify repeated tag placement/removal, encoder navigation, and return-to-menu behavior.
+7. Confirm the NFC reader does not write to or modify tags.
+
+Type 4A is not claimed to support Type 4B, protected NDEF files, UTF-16 text, or messages larger than 192 bytes. Physical results should be recorded before marking NFC compatibility complete.
