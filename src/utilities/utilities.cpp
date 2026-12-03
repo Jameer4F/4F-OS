@@ -11,7 +11,9 @@
 #include <cstring>
 namespace {
 enum Page:uint8_t{HUB,WIFI_PAGE,BT_PAGE,NFC_PAGE,IR_PAGE,CC_PAGE,NRF_PAGE,SD_PAGE,SETTINGS_PAGE};
-Page page=HUB; int cursor=0; bool opened=false,scanActive=false,sdReady=false; int networkCount=-1; String statusText="SELECT A UTILITY"; String fileNames[16]; bool fileIsDir[16]{}; uint32_t fileSizes[16]{}; uint8_t fileCount=0;
+Page page=HUB; int cursor=0; bool opened=false,scanActive=false,sdReady=false; int networkCount=-1;
+enum SettingsView:uint8_t{SETTINGS_MENU,DEVICE_INFO_VIEW,MODULE_STATUS_VIEW,CONTROLS_VIEW};
+SettingsView settingsView=SETTINGS_MENU; int settingsCursor=0; String statusText="SELECT A UTILITY"; String fileNames[16]; bool fileIsDir[16]{}; uint32_t fileSizes[16]{}; uint8_t fileCount=0;
 String sdCurrentPath="/"; bool sdViewingText=false; String sdPreview="";
 constexpr uint8_t BLE_LIMIT=5;
 struct BleEntry { char key[18]; char name[25]; int rssi; };
@@ -714,17 +716,19 @@ void sdGoParent(){
   listSdDirectory();
 }
 }
-void Utilities::begin(){page=HUB;cursor=0;opened=true;scanActive=false;networkCount=-1;sdReady=false;}
+void Utilities::begin(){page=HUB;cursor=0;opened=true;scanActive=false;networkCount=-1;sdReady=false;settingsView=SETTINGS_MENU;settingsCursor=0;}
 bool Utilities::isOpen(){return opened;}
 void Utilities::move(int d){
 int bleVisible=0;
 if(page==BT_PAGE){portENTER_CRITICAL(&bleMux);bleVisible=bleCount;portEXIT_CRITICAL(&bleMux);}
 int sdPages=max(1,((int)sdPreview.length()+195)/196);
-int n=page==HUB?8:page==WIFI_PAGE&&networkCount>0?min(networkCount,5):page==BT_PAGE&&bleVisible>0?bleVisible:page==SD_PAGE&&sdViewingText?sdPages:page==SD_PAGE&&fileCount>0?fileCount:1;
+if(page==SETTINGS_PAGE){if(settingsView==SETTINGS_MENU)settingsCursor=(settingsCursor+d+3)%3;return;}
+ int n=page==HUB?8:page==WIFI_PAGE&&networkCount>0?min(networkCount,5):page==BT_PAGE&&bleVisible>0?bleVisible:page==SD_PAGE&&sdViewingText?sdPages:page==SD_PAGE&&fileCount>0?fileCount:1;
 cursor=(cursor+d+n)%n;
 }
-void Utilities::select(){if(page==IR_PAGE){if(!irReady)initIr();else{irCaptured=false;irDurationCount=0;irStatus="LISTENING - PRESS REMOTE BUTTON";}return;}if(page==CC_PAGE){checkCc1101();statusText=cc1101Status;return;}if(page==NRF_PAGE){checkNrf24();statusText=nrf24Diagnostic;return;}if(page==NFC_PAGE){if(!nfcReady)initNfc();else{nfcTagPresent=false;nfcUidText="NO TAG READ";nfcNdefText="NDEF NOT READ";nfcNdefStatus="PLACE A TYPE 2 OR TYPE 4A TAG";statusText="READY - PLACE YOUR TAG";}return;}if(page==BT_PAGE){if(scanActive){stopBleScan();statusText="SCAN STOPPED";}else startBleScan();return;}if(page==SD_PAGE){if(sdReady){if(sdViewingText){statusText="USE BACK TO RETURN TO FILES";}else openSdSelection();}return;}if(page!=HUB)return;switch(cursor){case 0:page=WIFI_PAGE;scanWifi();break;case 1:page=BT_PAGE;startBleScan();break;case 2:page=NFC_PAGE;initNfc();break;case 3:page=IR_PAGE;initIr();statusText=irStatus;break;case 4:page=CC_PAGE;statusText="CHECKING CC1101...";checkCc1101();statusText=cc1101Status;break;case 5:page=NRF_PAGE;statusText="CHECKING NRF24...";checkNrf24();statusText=nrf24Diagnostic;break;case 6:page=SD_PAGE;pinMode(Board::CC1101_CS,OUTPUT);pinMode(Board::NRF24_CS,OUTPUT);pinMode(Board::DISPLAY_CS,OUTPUT);digitalWrite(Board::CC1101_CS,HIGH);digitalWrite(Board::NRF24_CS,HIGH);digitalWrite(Board::DISPLAY_CS,HIGH);SPI.begin(Board::DISPLAY_SCLK,Board::DISPLAY_MISO,Board::DISPLAY_MOSI);sdReady=SD.begin(Board::SD_CS,SPI);sdCurrentPath="/";sdViewingText=false;sdPreview="";if(sdReady)listSdDirectory();else statusText="SD MOUNT FAILED";break;case 7:page=SETTINGS_PAGE;statusText="SAFE UTILITY SETTINGS";break;}cursor=0;}
+void Utilities::select(){if(page==SETTINGS_PAGE){if(settingsView==SETTINGS_MENU){settingsView=settingsCursor==0?DEVICE_INFO_VIEW:settingsCursor==1?MODULE_STATUS_VIEW:CONTROLS_VIEW;cursor=0;}return;}if(page==IR_PAGE){if(!irReady)initIr();else{irCaptured=false;irDurationCount=0;irStatus="LISTENING - PRESS REMOTE BUTTON";}return;}if(page==CC_PAGE){checkCc1101();statusText=cc1101Status;return;}if(page==NRF_PAGE){checkNrf24();statusText=nrf24Diagnostic;return;}if(page==NFC_PAGE){if(!nfcReady)initNfc();else{nfcTagPresent=false;nfcUidText="NO TAG READ";nfcNdefText="NDEF NOT READ";nfcNdefStatus="PLACE A TYPE 2 OR TYPE 4A TAG";statusText="READY - PLACE YOUR TAG";}return;}if(page==BT_PAGE){if(scanActive){stopBleScan();statusText="SCAN STOPPED";}else startBleScan();return;}if(page==SD_PAGE){if(sdReady){if(sdViewingText){statusText="USE BACK TO RETURN TO FILES";}else openSdSelection();}return;}if(page!=HUB)return;switch(cursor){case 0:page=WIFI_PAGE;scanWifi();break;case 1:page=BT_PAGE;startBleScan();break;case 2:page=NFC_PAGE;initNfc();break;case 3:page=IR_PAGE;initIr();statusText=irStatus;break;case 4:page=CC_PAGE;statusText="CHECKING CC1101...";checkCc1101();statusText=cc1101Status;break;case 5:page=NRF_PAGE;statusText="CHECKING NRF24...";checkNrf24();statusText=nrf24Diagnostic;break;case 6:page=SD_PAGE;pinMode(Board::CC1101_CS,OUTPUT);pinMode(Board::NRF24_CS,OUTPUT);pinMode(Board::DISPLAY_CS,OUTPUT);digitalWrite(Board::CC1101_CS,HIGH);digitalWrite(Board::NRF24_CS,HIGH);digitalWrite(Board::DISPLAY_CS,HIGH);SPI.begin(Board::DISPLAY_SCLK,Board::DISPLAY_MISO,Board::DISPLAY_MOSI);sdReady=SD.begin(Board::SD_CS,SPI);sdCurrentPath="/";sdViewingText=false;sdPreview="";if(sdReady)listSdDirectory();else statusText="SD MOUNT FAILED";break;case 7:page=SETTINGS_PAGE;statusText="SAFE UTILITY SETTINGS";break;}cursor=0;}
 void Utilities::back(){
+  if(page==SETTINGS_PAGE){if(settingsView!=SETTINGS_MENU){settingsView=SETTINGS_MENU;settingsCursor=0;}else{page=HUB;cursor=0;}return;}
   if(page==HUB){opened=false;return;}
   if(page==WIFI_PAGE){WiFi.scanDelete();scanActive=false;}
   if(page==BT_PAGE)stopBleScan();
@@ -747,7 +751,14 @@ if(page==BT_PAGE&&scanActive&&bleScanner&&!bleScanner->isScanning()){
 }
 }
 void Utilities::draw(TFT_eSPI&t){if(page==HUB){header(t,"SELECT MODULE");for(int i=0;i<8;i++){int y=45+i*13;if(i==cursor){t.fillRoundRect(5,y-1,t.width()-10,16,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0x7BEF,TFT_BLACK);t.drawString(String(i==cursor?"> ":"  ")+items[i],10,y,1);}t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("ROTATE: MOVE  PRESS: OPEN",8,t.height()-13,1);return;}
-const char*title=page==WIFI_PAGE?"WI-FI":page==BT_PAGE?"BLUETOOTH":page==NFC_PAGE?"NFC":page==IR_PAGE?"INFRARED":page==CC_PAGE?"CC1101":page==NRF_PAGE?"NRF24":page==SD_PAGE?"SD CARD":"SETTINGS";header(t,title);t.setTextColor(TFT_WHITE,TFT_BLACK);
+const char*title=page==WIFI_PAGE?"WI-FI":page==BT_PAGE?"BLUETOOTH":page==NFC_PAGE?"NFC":page==IR_PAGE?"INFRARED":page==CC_PAGE?"CC1101":page==NRF_PAGE?"NRF24":page==SD_PAGE?"SD CARD":"SETTINGS / STATUS";header(t,title);t.setTextColor(TFT_WHITE,TFT_BLACK);
+if(page==SETTINGS_PAGE){
+ if(settingsView==SETTINGS_MENU){const char* options[]={"DEVICE INFORMATION","MODULE STATUS","CONTROLS / ABOUT"};for(int i=0;i<3;i++){int y=61+i*25;if(i==settingsCursor){t.fillRoundRect(5,y-2,t.width()-10,21,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0xBDF7,TFT_BLACK);t.drawString(String(i==settingsCursor?"> ":"  ")+options[i],10,y,2);}t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("ROTATE: MOVE  PRESS: OPEN",8,t.height()-13,1);}
+ else if(settingsView==DEVICE_INFO_VIEW){t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("ESP32-S3 DEVICE",8,51,1);t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString(String("CHIP: ")+ESP.getChipModel(),8,67,1);t.drawString(String("CPU: ")+String(ESP.getCpuFreqMHz())+" MHz",8,82,1);t.drawString(String("FLASH: ")+String(ESP.getFlashChipSize()/1048576)+" MB",8,97,1);t.drawString(String("PSRAM: ")+String(ESP.getPsramSize()/1048576)+" MB",8,112,1);t.drawString(String("FREE HEAP: ")+String(ESP.getFreeHeap()/1024)+" KB",8,127,1);t.drawString(String("SDK: ")+ESP.getSdkVersion(),8,142,1);t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("BACK: SETTINGS",8,t.height()-13,1);}
+ else if(settingsView==MODULE_STATUS_VIEW){t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString(String("SD CARD: ")+(sdReady?"MOUNTED":"NOT MOUNTED"),8,53,1);t.drawString(String("PN532 NFC: ")+(nfcReady?"READY":"NOT CHECKED / OFFLINE"),8,69,1);t.drawString(String("BLE: ")+(bleInitialized?"INITIALIZED":"NOT STARTED"),8,85,1);t.drawString(String("IR RX: ")+(irReady?"LISTENING":"NOT ACTIVE"),8,101,1);t.drawString(String("CC1101: ")+(cc1101Checked?cc1101Status:"NOT CHECKED"),8,117,1);t.drawString(String("NRF24: ")+(nrf24Checked?nrf24Diagnostic:"NOT CHECKED"),8,133,1);t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("BACK: SETTINGS",8,t.height()-13,1);}
+ else {t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString("ROTATE ENCODER: MOVE",8,58,1);t.drawString("PRESS ENCODER: SELECT",8,76,1);t.drawString("USER BUTTON: BACK",8,94,1);t.drawString("UTILITIES ARE LOCAL-FIRST",8,116,1);t.drawString("RADIO PAGES: STATUS ONLY",8,132,1);t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("BACK: SETTINGS",8,t.height()-13,1);}
+ return;
+}
 if(page==NFC_PAGE){
   t.setTextColor(TFT_WHITE,TFT_BLACK);
   t.drawString(nfcReady?"PN532 READY - PLACE TAG":"CHECK PN532 CONNECTION",8,53,1);
