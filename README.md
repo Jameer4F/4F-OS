@@ -55,7 +55,7 @@ LILYGO's T-Embed CC1101 documentation and source repository:
 - Utility hub added to the main menu.
 - Wi-Fi: asynchronous local SSID discovery only; no credentials or automatic connection.
 - NFC: PN532 ISO14443A UID reading plus read-only Type 2 and Type 4A NDEF text/URI summaries (bounded to 192 bytes).
-- SD: card mount and read-only root directory listing.
+- SD: read-only browser for folders and files, with bounded text previews.
 - Bluetooth, IR learning, CC1101 status, and nRF24 status have menu entries with explicit pending states.
 - RF pages are diagnostics-only; no transmission, replay, disruption, or packet injection.
 - Board pin definitions are based on LILYGO T-Embed CC1101 documentation.
@@ -112,3 +112,12 @@ LILYGO's T-Embed CC1101 documentation and source repository:
 7. Confirm the NFC reader does not write to or modify tags.
 
 Type 4A is not claimed to support Type 4B, protected NDEF files, UTF-16 text, or messages larger than 192 bytes. Physical results should be recorded before marking NFC compatibility complete.
+
+
+### SD card browser (utilities update)
+- Opens the SD card root and lists up to 16 entries per folder, showing directory/file labels and file sizes.
+- Encoder navigation selects entries; selecting a folder enters it, and the Back button moves to the parent folder.
+- Opens bounded previews (up to 384 bytes) for common text formats: TXT, Markdown, CSV, JSON, LOG, INI, CFG, and XML.
+- Binary and unsupported file formats are not opened for preview.
+- Read-only operation: no file writes, deletes, renames, formatting, or directory creation.
+- The browser is bounded to 16 listed entries and a 96-character folder path. Physical SD card and card-format compatibility testing remains pending.
