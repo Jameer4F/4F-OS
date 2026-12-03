@@ -1,4 +1,5 @@
 #include "utilities.h"
+#include "../ui/glass.h"
 #include "board_config.h"
 #include <WiFi.h>
 #include <Wire.h>
@@ -650,7 +651,7 @@ void pollNfc() {
   }
 }
 const char* items[]={"WI-FI DISCOVERY","BLUETOOTH","NFC TAG READER","IR REMOTE","CC1101 STATUS","NRF24 STATUS","SD CARD","UTILITY SETTINGS"};
-void header(TFT_eSPI&t,const char*title){t.fillScreen(TFT_BLACK);t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("4F / UTILITIES",8,5,2);t.drawFastHLine(8,26,t.width()-16,0x39E7);t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString(title,8,32,2);}
+void header(TFT_eSPI&t,const char*title){GlassUI::header(t,title);}
 void scanWifi(){WiFi.mode(WIFI_STA);WiFi.disconnect(false,false);networkCount=-1;scanActive=true;if(WiFi.scanNetworks(true,true)==WIFI_SCAN_FAILED){scanActive=false;statusText="SCAN START FAILED";}else statusText="SCANNING LOCAL WI-FI...";}
 String sdBaseName(const char* raw){String name=String(raw);int slash=name.lastIndexOf('/');if(slash>=0)name=name.substring(slash+1);return name;}
 void listSdDirectory(){
@@ -750,28 +751,28 @@ if(page==BT_PAGE&&scanActive&&bleScanner&&!bleScanner->isScanning()){
   statusText=String(found)+" BLE DEVICES FOUND";
 }
 }
-void Utilities::draw(TFT_eSPI&t){if(page==HUB){header(t,"SELECT MODULE");for(int i=0;i<8;i++){int y=45+i*13;if(i==cursor){t.fillRoundRect(5,y-1,t.width()-10,16,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0x7BEF,TFT_BLACK);t.drawString(String(i==cursor?"> ":"  ")+items[i],10,y,1);}t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("ROTATE: MOVE  PRESS: OPEN",8,t.height()-13,1);return;}
+void Utilities::draw(TFT_eSPI&t){if(page==HUB){header(t,"SELECT MODULE");for(int i=0;i<8;i++){int y=45+i*13;if(i==cursor){GlassUI::glassButton(t,5,y-1,t.width()-10,16,true);t.setTextColor(TFT_WHITE,0x294B);}else t.setTextColor(GlassUI::MUTED,TFT_BLACK);t.drawString(String(i==cursor?"> ":"  ")+items[i],10,y,1);}t.setTextColor(GlassUI::PURPLE,TFT_BLACK);t.drawString("ROTATE: MOVE  PRESS: OPEN",8,t.height()-13,1);return;}
 const char*title=page==WIFI_PAGE?"WI-FI":page==BT_PAGE?"BLUETOOTH":page==NFC_PAGE?"NFC":page==IR_PAGE?"INFRARED":page==CC_PAGE?"CC1101":page==NRF_PAGE?"NRF24":page==SD_PAGE?"SD CARD":"SETTINGS / STATUS";header(t,title);t.setTextColor(TFT_WHITE,TFT_BLACK);
 if(page==SETTINGS_PAGE){
- if(settingsView==SETTINGS_MENU){const char* options[]={"DEVICE INFORMATION","MODULE STATUS","CONTROLS / ABOUT"};for(int i=0;i<3;i++){int y=61+i*25;if(i==settingsCursor){t.fillRoundRect(5,y-2,t.width()-10,21,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0xBDF7,TFT_BLACK);t.drawString(String(i==settingsCursor?"> ":"  ")+options[i],10,y,2);}t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("ROTATE: MOVE  PRESS: OPEN",8,t.height()-13,1);}
- else if(settingsView==DEVICE_INFO_VIEW){t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("ESP32-S3 DEVICE",8,51,1);t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString(String("CHIP: ")+ESP.getChipModel(),8,67,1);t.drawString(String("CPU: ")+String(ESP.getCpuFreqMHz())+" MHz",8,82,1);t.drawString(String("FLASH: ")+String(ESP.getFlashChipSize()/1048576)+" MB",8,97,1);t.drawString(String("PSRAM: ")+String(ESP.getPsramSize()/1048576)+" MB",8,112,1);t.drawString(String("FREE HEAP: ")+String(ESP.getFreeHeap()/1024)+" KB",8,127,1);t.drawString(String("SDK: ")+ESP.getSdkVersion(),8,142,1);t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("BACK: SETTINGS",8,t.height()-13,1);}
- else if(settingsView==MODULE_STATUS_VIEW){t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString(String("SD CARD: ")+(sdReady?"MOUNTED":"NOT MOUNTED"),8,53,1);t.drawString(String("PN532 NFC: ")+(nfcReady?"READY":"NOT CHECKED / OFFLINE"),8,69,1);t.drawString(String("BLE: ")+(bleInitialized?"INITIALIZED":"NOT STARTED"),8,85,1);t.drawString(String("IR RX: ")+(irReady?"LISTENING":"NOT ACTIVE"),8,101,1);t.drawString(String("CC1101: ")+(cc1101Checked?cc1101Status:"NOT CHECKED"),8,117,1);t.drawString(String("NRF24: ")+(nrf24Checked?nrf24Diagnostic:"NOT CHECKED"),8,133,1);t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("BACK: SETTINGS",8,t.height()-13,1);}
- else {t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString("ROTATE ENCODER: MOVE",8,58,1);t.drawString("PRESS ENCODER: SELECT",8,76,1);t.drawString("USER BUTTON: BACK",8,94,1);t.drawString("UTILITIES ARE LOCAL-FIRST",8,116,1);t.drawString("RADIO PAGES: STATUS ONLY",8,132,1);t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("BACK: SETTINGS",8,t.height()-13,1);}
+ if(settingsView==SETTINGS_MENU){const char* options[]={"DEVICE INFORMATION","MODULE STATUS","CONTROLS / ABOUT"};for(int i=0;i<3;i++){int y=61+i*25;if(i==settingsCursor){GlassUI::glassButton(t,5,y-2,t.width()-10,21,true);t.setTextColor(TFT_WHITE,0x294B);}else t.setTextColor(GlassUI::TEXT,TFT_BLACK);t.drawString(String(i==settingsCursor?"> ":"  ")+options[i],10,y,2);}t.setTextColor(GlassUI::PURPLE,TFT_BLACK);t.drawString("ROTATE: MOVE  PRESS: OPEN",8,t.height()-13,1);}
+ else if(settingsView==DEVICE_INFO_VIEW){t.setTextColor(GlassUI::PURPLE,TFT_BLACK);t.drawString("ESP32-S3 DEVICE",8,51,1);t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString(String("CHIP: ")+ESP.getChipModel(),8,67,1);t.drawString(String("CPU: ")+String(ESP.getCpuFreqMHz())+" MHz",8,82,1);t.drawString(String("FLASH: ")+String(ESP.getFlashChipSize()/1048576)+" MB",8,97,1);t.drawString(String("PSRAM: ")+String(ESP.getPsramSize()/1048576)+" MB",8,112,1);t.drawString(String("FREE HEAP: ")+String(ESP.getFreeHeap()/1024)+" KB",8,127,1);t.drawString(String("SDK: ")+ESP.getSdkVersion(),8,142,1);t.setTextColor(GlassUI::PURPLE,TFT_BLACK);t.drawString("BACK: SETTINGS",8,t.height()-13,1);}
+ else if(settingsView==MODULE_STATUS_VIEW){t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString(String("SD CARD: ")+(sdReady?"MOUNTED":"NOT MOUNTED"),8,53,1);t.drawString(String("PN532 NFC: ")+(nfcReady?"READY":"NOT CHECKED / OFFLINE"),8,69,1);t.drawString(String("BLE: ")+(bleInitialized?"INITIALIZED":"NOT STARTED"),8,85,1);t.drawString(String("IR RX: ")+(irReady?"LISTENING":"NOT ACTIVE"),8,101,1);t.drawString(String("CC1101: ")+(cc1101Checked?cc1101Status:"NOT CHECKED"),8,117,1);t.drawString(String("NRF24: ")+(nrf24Checked?nrf24Diagnostic:"NOT CHECKED"),8,133,1);t.setTextColor(GlassUI::PURPLE,TFT_BLACK);t.drawString("BACK: SETTINGS",8,t.height()-13,1);}
+ else {t.setTextColor(TFT_WHITE,TFT_BLACK);t.drawString("ROTATE ENCODER: MOVE",8,58,1);t.drawString("PRESS ENCODER: SELECT",8,76,1);t.drawString("USER BUTTON: BACK",8,94,1);t.drawString("UTILITIES ARE LOCAL-FIRST",8,116,1);t.drawString("RADIO PAGES: STATUS ONLY",8,132,1);t.setTextColor(GlassUI::PURPLE,TFT_BLACK);t.drawString("BACK: SETTINGS",8,t.height()-13,1);}
  return;
 }
 if(page==NFC_PAGE){
   t.setTextColor(TFT_WHITE,TFT_BLACK);
   t.drawString(nfcReady?"PN532 READY - PLACE TAG":"CHECK PN532 CONNECTION",8,53,1);
-  t.setTextColor(TFT_CYAN,TFT_BLACK);
+  t.setTextColor(GlassUI::PURPLE,TFT_BLACK);
   t.drawString(nfcTagPresent?"TAG UID:":(nfcUidText=="NO TAG READ"?"TAG STATUS:":"LAST UID:"),8,69,1);
   t.setTextColor(TFT_WHITE,TFT_BLACK);
   t.drawString(nfcUidText.substring(0,24),8,82,1);
-  t.setTextColor(TFT_CYAN,TFT_BLACK);
+  t.setTextColor(GlassUI::PURPLE,TFT_BLACK);
   t.drawString(nfcNdefStatus.substring(0,40),8,101,1);
   t.setTextColor(TFT_WHITE,TFT_BLACK);
   t.drawString(nfcNdefText.substring(0,40),8,118,1);
   t.drawString(nfcNdefText.length()>40?nfcNdefText.substring(40,80):"",8,132,1);
-  t.setTextColor(0x7BEF,TFT_BLACK);
+  t.setTextColor(GlassUI::MUTED,TFT_BLACK);
   t.drawString("TYPE 2 / TYPE 4A - READ ONLY",8,t.height()-13,1);
   return;
 }
@@ -781,21 +782,21 @@ if(page==BT_PAGE){
   if(count==0){t.drawString(scanActive?"LISTENING FOR BLE...":"NO DEVICES FOUND",8,59,2);}
   for(int i=0;i<count;i++){
     int y=53+i*19;
-    if(i==cursor){t.fillRoundRect(5,y-1,t.width()-10,17,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0xBDF7,TFT_BLACK);
+    if(i==cursor){GlassUI::glassButton(t,5,y-1,t.width()-10,17,true);t.setTextColor(TFT_WHITE,0x294B);}else t.setTextColor(GlassUI::TEXT,TFT_BLACK);
     String label=String(snapshot[i].name).substring(0,17)+" "+String(snapshot[i].rssi)+"dBm";
     t.drawString(label,9,y,1);
   }
-  t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString(scanActive?"PRESS: STOP SCAN":"PRESS: SCAN AGAIN",8,t.height()-25,1);
-  t.setTextColor(0x7BEF,TFT_BLACK);t.drawString("PASSIVE / LOCAL / NO CONNECT",8,t.height()-13,1);
+  t.setTextColor(GlassUI::PURPLE,TFT_BLACK);t.drawString(scanActive?"PRESS: STOP SCAN":"PRESS: SCAN AGAIN",8,t.height()-25,1);
+  t.setTextColor(GlassUI::MUTED,TFT_BLACK);t.drawString("PASSIVE / LOCAL / NO CONNECT",8,t.height()-13,1);
   return;
 }
 if(page==CC_PAGE){
   t.setTextColor(TFT_WHITE,TFT_BLACK);
   t.drawString(cc1101Checked?cc1101Status:"NOT CHECKED",8,55,1);
-  t.setTextColor(TFT_CYAN,TFT_BLACK);
+  t.setTextColor(GlassUI::PURPLE,TFT_BLACK);
   t.drawString(String("PARTNUM: 0x")+String(cc1101Partnum,HEX),8,82,2);
   t.drawString(String("VERSION: 0x")+String(cc1101Version,HEX),8,108,2);
-  t.setTextColor(0x7BEF,TFT_BLACK);
+  t.setTextColor(GlassUI::MUTED,TFT_BLACK);
   t.drawString("READ-ONLY SPI DIAGNOSTICS",8,t.height()-25,1);
   t.drawString("NO RF TRANSMIT / NO CONFIG",8,t.height()-13,1);
   return;
@@ -803,9 +804,9 @@ if(page==CC_PAGE){
 if(page==NRF_PAGE){
   t.setTextColor(TFT_WHITE,TFT_BLACK);
   t.drawString(nrf24Checked?nrf24Diagnostic:"NOT CHECKED",8,55,1);
-  t.setTextColor(TFT_CYAN,TFT_BLACK);
+  t.setTextColor(GlassUI::PURPLE,TFT_BLACK);
   t.drawString(String("STATUS: 0x")+String(nrf24Status,HEX),8,83,2);
-  t.setTextColor(0x7BEF,TFT_BLACK);
+  t.setTextColor(GlassUI::MUTED,TFT_BLACK);
   t.drawString("READ-ONLY SPI DIAGNOSTICS",8,t.height()-25,1);
   t.drawString("PRESS: CHECK AGAIN / NO TX",8,t.height()-13,1);
   return;
@@ -813,20 +814,20 @@ if(page==NRF_PAGE){
 if(page==IR_PAGE){
   t.setTextColor(TFT_WHITE,TFT_BLACK);
   t.drawString(irReady?"POINT YOUR OWN REMOTE":"IR RECEIVER OFF",8,55,1);
-  t.setTextColor(TFT_CYAN,TFT_BLACK);
+  t.setTextColor(GlassUI::PURPLE,TFT_BLACK);
   t.drawString(irStatus.substring(0,25),8,79,2);
-  t.setTextColor(0xBDF7,TFT_BLACK);
+  t.setTextColor(GlassUI::TEXT,TFT_BLACK);
   t.drawString(String("PROTOCOL: ")+irProtocol.substring(0,15),8,108,1);
   t.drawString(String("TIMINGS: ")+String(irDurationCount),8,126,1);
-  t.setTextColor(0x7BEF,TFT_BLACK);
+  t.setTextColor(GlassUI::MUTED,TFT_BLACK);
   t.drawString("LEARN ONLY / NO TRANSMIT",8,t.height()-25,1);
   t.drawString("PRESS: LEARN AGAIN",8,t.height()-13,1);
   return;
 }
-if(page==WIFI_PAGE&&networkCount>=0){for(int i=0;i<min(networkCount,5);i++){int y=55+i*19;if(i==cursor){t.fillRoundRect(5,y-1,t.width()-10,17,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0xBDF7,TFT_BLACK);String ssid=WiFi.SSID(i);if(!ssid.length())ssid="<hidden network>";t.drawString(ssid.substring(0,27),10,y,1);}}
+if(page==WIFI_PAGE&&networkCount>=0){for(int i=0;i<min(networkCount,5);i++){int y=55+i*19;if(i==cursor){t.fillRoundRect(5,y-1,t.width()-10,17,3,0x294B);t.setTextColor(TFT_WHITE,0x294B);}else t.setTextColor(GlassUI::TEXT,TFT_BLACK);String ssid=WiFi.SSID(i);if(!ssid.length())ssid="<hidden network>";t.drawString(ssid.substring(0,27),10,y,1);}}
 else if(page==SD_PAGE&&sdReady){
   if(sdViewingText){
-    t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("TEXT PREVIEW / READ ONLY",8,51,1);
+    t.setTextColor(GlassUI::PURPLE,TFT_BLACK);t.drawString("TEXT PREVIEW / READ ONLY",8,51,1);
     int start=min((int)sdPreview.length(),cursor*196);int row=0;
     if(cursor>0){int nextLine=sdPreview.indexOf('\n',start);if(nextLine>=0)start=nextLine+1;}
     while(start<(int)sdPreview.length()&&row<7){
@@ -837,21 +838,21 @@ else if(page==SD_PAGE&&sdReady){
       start=end+1;
     }
     if(sdPreview.length()==0)t.drawString("(EMPTY FILE)",8,70,1);
-    t.setTextColor(TFT_CYAN,TFT_BLACK);
+    t.setTextColor(GlassUI::PURPLE,TFT_BLACK);
     t.drawString("ROTATE: SCROLL  BACK: FILES",8,t.height()-13,1);
   }else{
-    t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString(sdCurrentPath.substring(0,27),8,50,1);
+    t.setTextColor(GlassUI::PURPLE,TFT_BLACK);t.drawString(sdCurrentPath.substring(0,27),8,50,1);
     int first=max(0,min(cursor-4,(int)fileCount-5));
     for(int i=first;i<min((int)fileCount,first+5);i++){
       int y=68+(i-first)*17;
-      if(i==cursor){t.fillRoundRect(5,y-1,t.width()-10,16,3,0x10A4);t.setTextColor(TFT_WHITE,0x10A4);}else t.setTextColor(0xBDF7,TFT_BLACK);
+      if(i==cursor){GlassUI::glassButton(t,5,y-1,t.width()-10,16,true);t.setTextColor(TFT_WHITE,0x294B);}else t.setTextColor(GlassUI::TEXT,TFT_BLACK);
       String label=(fileIsDir[i]?"[DIR] ":"[FILE] ")+fileNames[i];
       if(!fileIsDir[i])label+=" "+String(fileSizes[i])+"B";
       t.drawString(label.substring(0,29),9,y,1);
     }
-    t.setTextColor(0x7BEF,TFT_BLACK);
+    t.setTextColor(GlassUI::MUTED,TFT_BLACK);
     t.drawString("PRESS: OPEN / BACK: UP",8,t.height()-13,1);
   }
 }
-else{t.drawString(statusText,8,58,2);t.setTextColor(0x7BEF,TFT_BLACK);if(page==NFC_PAGE)t.drawString("UID READING ENABLED / NDEF LATER",8,88,1);if(page==IR_PAGE)t.drawString("LEARN YOUR OWN REMOTES ONLY",8,88,1);if(page==CC_PAGE)t.drawString("DIAGNOSTICS ONLY - NO TX/REPLAY",8,88,1);if(page==NRF_PAGE)t.drawString("DIAGNOSTICS ONLY - NO PACKET TX",8,88,1);}
-t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("USER BUTTON: BACK",8,t.height()-13,1);}
+else{t.drawString(statusText,8,58,2);t.setTextColor(GlassUI::MUTED,TFT_BLACK);if(page==NFC_PAGE)t.drawString("UID READING ENABLED / NDEF LATER",8,88,1);if(page==IR_PAGE)t.drawString("LEARN YOUR OWN REMOTES ONLY",8,88,1);if(page==CC_PAGE)t.drawString("DIAGNOSTICS ONLY - NO TX/REPLAY",8,88,1);if(page==NRF_PAGE)t.drawString("DIAGNOSTICS ONLY - NO PACKET TX",8,88,1);}
+t.setTextColor(GlassUI::PURPLE,TFT_BLACK);t.drawString("USER BUTTON: BACK",8,t.height()-13,1);}
