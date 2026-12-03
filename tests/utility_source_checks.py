@@ -31,6 +31,11 @@ checks = {
     'SD browser opens files read-only': 'SD.open(path.c_str(),FILE_READ)' in utilities,
     'SD browser does not delete or write files': 'SD.remove(' not in utilities and 'FILE_WRITE' not in utilities and 'SD.mkdir(' not in utilities,
     'SD browser back navigates to parent folder': 'else if(sdCurrentPath!="/"){sdGoParent();return;}' in utilities,
+    'settings page has three navigable sections': all(x in utilities for x in ['DEVICE INFORMATION','MODULE STATUS','CONTROLS / ABOUT']),
+    'device information reports ESP32-S3 metrics': all(x in utilities for x in ['ESP.getChipModel()','ESP.getCpuFreqMHz()','ESP.getFlashChipSize()','ESP.getPsramSize()','ESP.getFreeHeap()','ESP.getSdkVersion()']),
+    'module status reports SD NFC BLE IR CC1101 and nRF24': all(x in utilities for x in ['SD CARD: ','PN532 NFC: ','BLE: ','IR RX: ','CC1101: ','NRF24: ']),
+    'settings submenu supports back navigation': 'if(page==SETTINGS_PAGE){if(settingsView!=SETTINGS_MENU)' in utilities,
+    'settings remains read-only': 'FILE_WRITE' not in utilities and 'SD.remove(' not in utilities,
 }
 for name, passed in checks.items():
     print(('PASS' if passed else 'FAIL') + ': ' + name)
