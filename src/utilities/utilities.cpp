@@ -23,6 +23,8 @@ bool nfcReady=false;
 bool nfcTagPresent=false;
 uint32_t nfcLastPoll=0;
 String nfcUidText="NO TAG READ";
+String nfcNdefText="NDEF NOT READ";
+String nfcNdefStatus="PLACE A COMPATIBLE TYPE 2 TAG";
 constexpr uint16_t IR_CAPTURE_MAX=160;
 IRrecv* irReceiver=nullptr;
 decode_results irResults;
@@ -188,6 +190,103 @@ void initNfc() {
   nfcUidText="NO TAG READ";
   nfcLastPoll=0;
 }
+// Read a bounded NDEF TLV from NFC Forum Type 2 tags only.
+// This path performs read commands only; it does not authenticate or write.
+bool readType2Ndef(String &displayText, String &resultStatus) {
+  uint8_t pages[64] = {0};
+  for (uint8_t page = 4; page < 20; ++page) {
+    uint8_t block[4] = {0};
+    if (!nfc.mifareultralight_ReadPage(page, block)) {
+      resultStatus = "TYPE 2 READ INCOMPLETE";
+      return false;
+    }
+    memcpy(&pages[(page - 4) * 4], block, 4);
+  }
+  uint16_t pos = 0, ndefLength = 0;
+  bool foundTlv = false;
+  while (pos < sizeof(pages)) {
+    uint8_t type = pages[pos++];
+    if (type == 0x00) continue;
+    if (type == 0xFE || pos >= sizeof(pages)) break;
+    uint16_t length = pages[pos++];
+    if (length == 0xFF) {
+      if (pos + 1 >= sizeof(pages)) break;
+      length = ((uint16_t)pages[pos] << 8) | pages[pos + 1];
+      pos += 2;
+    }
+    if (length > sizeof(pages) - pos) {
+      resultStatus = "NDEF EXCEEDS READ LIMIT";
+      return false;
+    }
+    if (type == 0x03) { ndefLength = length; foundTlv = true; break; }
+    pos += length;
+  }
+  if (!foundTlv || ndefLength == 0) {
+    resultStatus = "NO NDEF MESSAGE FOUND";
+    return false;
+  }
+  const uint16_t end = pos + ndefLength;
+  uint8_t header = pages[pos++];
+  const bool shortRecord = (header & 0x10) != 0;
+  const bool hasId = (header & 0x08) != 0;
+  const uint8_t tnf = header & 0x07;
+  if (pos >= end) { resultStatus = "INVALID NDEF RECORD"; return false; }
+  uint8_t typeLength = pages[pos++];
+  uint32_t payloadLength = 0;
+  if (shortRecord) {
+    if (pos >= end) { resultStatus = "INVALID NDEF RECORD"; return false; }
+    payloadLength = pages[pos++];
+  } else {
+    if (pos + 3 >= end) { resultStatus = "INVALID NDEF RECORD"; return false; }
+    payloadLength = ((uint32_t)pages[pos] << 24) | ((uint32_t)pages[pos + 1] << 16) |
+                    ((uint32_t)pages[pos + 2] << 8) | pages[pos + 3];
+    pos += 4;
+  }
+  uint8_t idLength = 0;
+  if (hasId) {
+    if (pos >= end) { resultStatus = "INVALID NDEF RECORD"; return false; }
+    idLength = pages[pos++];
+  }
+  if ((uint32_t)pos + typeLength + idLength + payloadLength > end) {
+    resultStatus = "NDEF RECORD TRUNCATED";
+    return false;
+  }
+  const uint16_t typePos = pos;
+  pos += typeLength + idLength;
+  const uint16_t payloadPos = pos;
+  if (tnf == 0x01 && typeLength == 1 && pages[typePos] == 'T' && payloadLength >= 1) {
+    const uint8_t status = pages[payloadPos];
+    const uint8_t languageLength = status & 0x3F;
+    if ((uint32_t)1 + languageLength > payloadLength) {
+      resultStatus = "INVALID TEXT RECORD"; return false;
+    }
+    const uint16_t textPos = payloadPos + 1 + languageLength;
+    const uint32_t textLength = payloadLength - 1 - languageLength;
+    displayText = "";
+    for (uint32_t i = 0; i < textLength && i < 48; ++i) {
+      uint8_t c = pages[textPos + i];
+      if (c >= 0x20) displayText += (char)c;
+    }
+    resultStatus = "NDEF TEXT RECORD";
+    if (!displayText.length()) displayText = "(EMPTY TEXT)";
+    return true;
+  }
+  if (tnf == 0x01 && typeLength == 1 && pages[typePos] == 'U' && payloadLength >= 1) {
+    static const char* prefixes[] = {"", "http://www.", "https://www.", "http://", "https://"};
+    const uint8_t prefix = pages[payloadPos];
+    displayText = prefix < 5 ? String(prefixes[prefix]) : String("");
+    for (uint32_t i = 1; i < payloadLength && displayText.length() < 60; ++i) {
+      uint8_t c = pages[payloadPos + i];
+      if (c >= 0x20 && c <= 0x7E) displayText += (char)c;
+    }
+    resultStatus = "NDEF URI RECORD";
+    return true;
+  }
+  resultStatus = "NDEF FOUND - UNSUPPORTED TYPE";
+  displayText = "RECORD TYPE NOT DISPLAYED";
+  return true;
+}
+
 void pollNfc() {
   if (!nfcReady || millis()-nfcLastPoll<300) return;
   nfcLastPoll=millis();
@@ -202,8 +301,13 @@ void pollNfc() {
     }
     value.toUpperCase();
     nfcUidText=value;
+    if (!nfcTagPresent) {
+      nfcNdefText="NDEF NOT READ";
+      nfcNdefStatus="READING TYPE 2 NDEF...";
+      readType2Ndef(nfcNdefText, nfcNdefStatus);
+    }
     nfcTagPresent=true;
-    statusText="TAG READ - UID ONLY";
+    statusText="TAG READ - UID + NDEF CHECK";
   } else {
     nfcTagPresent=false;
     if (nfcUidText=="NO TAG READ") statusText="READY - PLACE YOUR TAG";
@@ -223,7 +327,7 @@ if(page==BT_PAGE){portENTER_CRITICAL(&bleMux);bleVisible=bleCount;portEXIT_CRITI
 int n=page==HUB?8:page==WIFI_PAGE&&networkCount>0?min(networkCount,5):page==BT_PAGE&&bleVisible>0?bleVisible:page==SD_PAGE&&fileCount>0?min((int)fileCount,5):1;
 cursor=(cursor+d+n)%n;
 }
-void Utilities::select(){if(page==IR_PAGE){if(!irReady)initIr();else{irCaptured=false;irDurationCount=0;irStatus="LISTENING - PRESS REMOTE BUTTON";}return;}if(page==CC_PAGE){checkCc1101();statusText=cc1101Status;return;}if(page==NRF_PAGE){checkNrf24();statusText=nrf24Diagnostic;return;}if(page==NFC_PAGE){if(!nfcReady)initNfc();else{nfcTagPresent=false;nfcUidText="NO TAG READ";statusText="READY - PLACE YOUR TAG";}return;}if(page==BT_PAGE){if(scanActive){stopBleScan();statusText="SCAN STOPPED";}else startBleScan();return;}if(page!=HUB)return;switch(cursor){case 0:page=WIFI_PAGE;scanWifi();break;case 1:page=BT_PAGE;startBleScan();break;case 2:page=NFC_PAGE;initNfc();break;case 3:page=IR_PAGE;initIr();statusText=irStatus;break;case 4:page=CC_PAGE;statusText="CHECKING CC1101...";checkCc1101();statusText=cc1101Status;break;case 5:page=NRF_PAGE;statusText="CHECKING NRF24...";checkNrf24();statusText=nrf24Diagnostic;break;case 6:page=SD_PAGE;pinMode(Board::CC1101_CS,OUTPUT);pinMode(Board::NRF24_CS,OUTPUT);pinMode(Board::DISPLAY_CS,OUTPUT);digitalWrite(Board::CC1101_CS,HIGH);digitalWrite(Board::NRF24_CS,HIGH);digitalWrite(Board::DISPLAY_CS,HIGH);SPI.begin(Board::DISPLAY_SCLK,Board::DISPLAY_MISO,Board::DISPLAY_MOSI);sdReady=SD.begin(Board::SD_CS,SPI);if(sdReady){listRoot();statusText="READ-ONLY ROOT BROWSER";}else statusText="SD MOUNT FAILED";break;case 7:page=SETTINGS_PAGE;statusText="SAFE UTILITY SETTINGS";break;}cursor=0;}
+void Utilities::select(){if(page==IR_PAGE){if(!irReady)initIr();else{irCaptured=false;irDurationCount=0;irStatus="LISTENING - PRESS REMOTE BUTTON";}return;}if(page==CC_PAGE){checkCc1101();statusText=cc1101Status;return;}if(page==NRF_PAGE){checkNrf24();statusText=nrf24Diagnostic;return;}if(page==NFC_PAGE){if(!nfcReady)initNfc();else{nfcTagPresent=false;nfcUidText="NO TAG READ";nfcNdefText="NDEF NOT READ";nfcNdefStatus="PLACE A COMPATIBLE TYPE 2 TAG";statusText="READY - PLACE YOUR TAG";}return;}if(page==BT_PAGE){if(scanActive){stopBleScan();statusText="SCAN STOPPED";}else startBleScan();return;}if(page!=HUB)return;switch(cursor){case 0:page=WIFI_PAGE;scanWifi();break;case 1:page=BT_PAGE;startBleScan();break;case 2:page=NFC_PAGE;initNfc();break;case 3:page=IR_PAGE;initIr();statusText=irStatus;break;case 4:page=CC_PAGE;statusText="CHECKING CC1101...";checkCc1101();statusText=cc1101Status;break;case 5:page=NRF_PAGE;statusText="CHECKING NRF24...";checkNrf24();statusText=nrf24Diagnostic;break;case 6:page=SD_PAGE;pinMode(Board::CC1101_CS,OUTPUT);pinMode(Board::NRF24_CS,OUTPUT);pinMode(Board::DISPLAY_CS,OUTPUT);digitalWrite(Board::CC1101_CS,HIGH);digitalWrite(Board::NRF24_CS,HIGH);digitalWrite(Board::DISPLAY_CS,HIGH);SPI.begin(Board::DISPLAY_SCLK,Board::DISPLAY_MISO,Board::DISPLAY_MOSI);sdReady=SD.begin(Board::SD_CS,SPI);if(sdReady){listRoot();statusText="READ-ONLY ROOT BROWSER";}else statusText="SD MOUNT FAILED";break;case 7:page=SETTINGS_PAGE;statusText="SAFE UTILITY SETTINGS";break;}cursor=0;}
 void Utilities::back(){if(page==HUB){opened=false;return;}if(page==WIFI_PAGE){WiFi.scanDelete();scanActive=false;}if(page==BT_PAGE)stopBleScan();if(page==IR_PAGE&&irReceiver){irReceiver->disableIRIn();irReady=false;}page=HUB;cursor=0;}
 void Utilities::tick(){
 if(page==WIFI_PAGE&&scanActive){int n=WiFi.scanComplete();if(n>=0){networkCount=n;scanActive=false;statusText=String(n)+" NETWORKS FOUND";}else if(n==WIFI_SCAN_FAILED){scanActive=false;statusText="SCAN FAILED";}}
@@ -243,8 +347,13 @@ if(page==NFC_PAGE){
   t.drawString(nfcTagPresent?"TAG UID:":(nfcUidText=="NO TAG READ"?"TAG STATUS:":"LAST UID:"),8,84,2);
   t.setTextColor(TFT_WHITE,TFT_BLACK);
   t.drawString(nfcUidText.substring(0,22),8,111,2);
+  t.setTextColor(TFT_CYAN,TFT_BLACK);
+  t.drawString(nfcNdefStatus.substring(0,25),8,145,1);
+  t.setTextColor(TFT_WHITE,TFT_BLACK);
+  t.drawString(nfcNdefText.substring(0,25),8,165,1);
+  t.drawString(nfcNdefText.length()>25?nfcNdefText.substring(25,50):"",8,181,1);
   t.setTextColor(0x7BEF,TFT_BLACK);
-  t.drawString("READ-ONLY / NO TAG CHANGES",8,t.height()-25,1);
+  t.drawString("TYPE 2 NDEF / READ-ONLY",8,t.height()-25,1);
   t.drawString("PRESS: RESET READ",8,t.height()-13,1);
   return;
 }
