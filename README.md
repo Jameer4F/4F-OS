@@ -91,3 +91,10 @@ LILYGO's T-Embed CC1101 documentation and source repository:
 - The encoder button clears the previous capture and starts listening again; the user button exits and disables the receiver.
 - This phase is learning-only: it does not transmit, replay, or persist captured signals.
 - Add-on dependency: IRremoteESP8266. Physical validation is required on the exact board revision.
+
+
+### NFC NDEF compatibility update
+- Type 2 tags: reads the Capability Container and a bounded NDEF TLV area (maximum 192 bytes).
+- Type 4A tags: selects the standard NDEF application and Capability Container, discovers the NDEF file, and reads the NDEF message in bounded 32-byte chunks.
+- Type 4A support is read-only and currently limited to ISO14443A activation, public NDEF files, UTF-8 text and URI summaries, and NDEF messages up to 192 bytes. Type 4B, protected files, UTF-16 text, and physical tag validation remain unsupported/unverified.
+- No tag writes, authentication, formatting, or modification are performed.
