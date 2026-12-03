@@ -20,6 +20,15 @@ jobs:
           python-version: '3.12'
       - name: Install PlatformIO
         run: python -m pip install --upgrade platformio
+      - name: Run automated source and NFC checks
+        run: |
+          python tests/utility_source_checks.py
+          python tests/nfc_ndef_checks.py
+          python tests/cc1101_diagnostic_checks.py
+          python tests/nrf24_diagnostic_checks.py
+          python tests/integration_review.py
+          python tests/build_compatibility_checks.py
+          python tests/build_pipeline_checks.py
       - name: Compile firmware
         run: pio run -e t-embed-cc1101-plus
       - name: Upload firmware artifact
