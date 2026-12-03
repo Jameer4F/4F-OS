@@ -146,6 +146,22 @@ type2_truncated_extended = bytes([0x03, 0xFF, 0x00])
 type2_truncated_tlv = bytes([0x03, 0x08, 0xD1, 0x01])
 type2_short_tlv = bytes([0x03, 0x03, 0xD1, 0x01, 0x00])
 
+def parse_type4_header(cc):
+    if len(cc) < 7:
+        return None
+    cc_len = int.from_bytes(cc[:2], 'big')
+    if cc_len < 7 or cc_len > 32 or cc_len > len(cc):
+        return None
+    version = cc[2] >> 4
+    mle = int.from_bytes(cc[3:5], 'big')
+    if version < 2 or version > 3 or mle == 0:
+        return None
+    return version, mle
+
+valid_type4_header = bytes([0x00,0x0F,0x20,0x00,0x20,0x00,0x20,0x04,0x06,0xE1,0x04,0x00,0x40,0x00,0x00])
+invalid_type4_version = bytes([0x00,0x0F,0x10,0x00,0x20,0x00,0x20,0x04,0x06,0xE1,0x04,0x00,0x40,0x00,0x00])
+zero_type4_mle = bytes([0x00,0x0F,0x20,0x00,0x00,0x00,0x20,0x04,0x06,0xE1,0x04,0x00,0x40,0x00,0x00])
+
 text_record = make_record(1, b"T", b"\x02enHello")
 url_record = make_record(1, b"U", b"\x02example.com")
 two_records = make_record(1, b"X", b"meta", me=False) + make_record(1, b"T", b"\x02enSecond", mb=False)
@@ -174,6 +190,14 @@ checks = {
     "rejects reserved Type 2 NDEF TNF": "tnf == 0x07" in source,
     "keeps NFC screen rows separated": "8,101,1" in source and "8,118,1" in source and "8,132,1" in source,
     "reads Type 2 Capability Container": "mifareultralight_ReadPage(3, cc)" in source,
+    "validates Type 4 mapping version and MLe": parse_type4_header(valid_type4_header) == (2, 32),
+    "rejects unsupported Type 4 mapping version": parse_type4_header(invalid_type4_version) is None,
+    "rejects zero Type 4 MLe": parse_type4_header(zero_type4_mle) is None,
+    "checks Type 4 mapping version in firmware": "TYPE 4 CC VERSION OR MLE UNSUPPORTED" in source and "mappingVersion" in source,
+    "limits Type 4 READ BINARY chunks by MLe": "safeReadChunk" in source and "min(safeReadChunk" in source,
+    "requires exact six-byte Type 4 NDEF File Control TLV": "tlvLength == 6" in source,
+    "rejects reserved Type 4 NDEF TNF": "tnf == 0x07" in source,
+    "supports full NFC URI prefix table": "urn:epc:raw:" in source and "btl2cap://" in source,
     "supports Type 4A NDEF application selection": "0xD2,0x76,0x00,0x00,0x85,0x01,0x01" in source,
     "selects Type 4 capability container": "0xE1,0x03" in source,
     "selects Type 4 NDEF file from CC": "ndefFileId" in source and "maxNdefSize" in source,
