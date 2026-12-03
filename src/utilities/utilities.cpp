@@ -390,21 +390,51 @@ bool readType4Ndef(String &displayText, String &resultStatus) {
     resultStatus = "TYPE 4 CC LENGTH UNSUPPORTED";
     return false;
   }
+  uint8_t ccData[32] = {0};
+  const uint16_t firstCcBytes = min((uint16_t)15, ccLength);
+  memcpy(ccData, response, firstCcBytes);
+  if (ccLength > firstCcBytes) {
+    const uint8_t remaining = (uint8_t)(ccLength - firstCcBytes);
+    const uint8_t readCcRemainder[] = {0x00,0xB0,0x00,0x0F,remaining};
+    responseLength = sizeof(response);
+    if (!nfcApdu(readCcRemainder,sizeof(readCcRemainder),response,responseLength) ||
+        responseLength < remaining + 2) {
+      resultStatus = "TYPE 4 CC READ INCOMPLETE";
+      return false;
+    }
+    memcpy(ccData + firstCcBytes, response, remaining);
+  }
+
   uint16_t ndefFileId = 0;
   uint16_t maxNdefSize = 0;
-  for (uint16_t p = 7; p + 7 <= ccLength && p + 7 <= responseLength - 2;) {
-    const uint8_t tlvType = response[p++];
-    const uint8_t tlvLength = response[p++];
-    if (p + tlvLength > responseLength - 2) break;
+  bool ndefReadable = false;
+  for (uint16_t p = 7; p < ccLength;) {
+    const uint8_t tlvType = ccData[p++];
+    if (tlvType == 0x00) continue; // NULL TLV
+    if (tlvType == 0xFE) break;    // Terminator TLV
+    if (p >= ccLength) {
+      resultStatus = "TYPE 4 CC TLV TRUNCATED";
+      return false;
+    }
+    const uint8_t tlvLength = ccData[p++];
+    if ((uint16_t)(p + tlvLength) > ccLength) {
+      resultStatus = "TYPE 4 CC TLV TRUNCATED";
+      return false;
+    }
     if (tlvType == 0x04 && tlvLength >= 6) {
-      ndefFileId = ((uint16_t)response[p] << 8) | response[p + 1];
-      maxNdefSize = ((uint16_t)response[p + 2] << 8) | response[p + 3];
+      ndefFileId = ((uint16_t)ccData[p] << 8) | ccData[p + 1];
+      maxNdefSize = ((uint16_t)ccData[p + 2] << 8) | ccData[p + 3];
+      ndefReadable = ccData[p + 4] == 0x00;
       break;
     }
     p += tlvLength;
   }
   if (!ndefFileId || maxNdefSize < 2) {
     resultStatus = "TYPE 4 NDEF FILE NOT DECLARED";
+    return false;
+  }
+  if (!ndefReadable) {
+    resultStatus = "TYPE 4 NDEF FILE NOT READABLE";
     return false;
   }
   const uint8_t selectNdef[] = {0x00,0xA4,0x00,0x0C,0x02,(uint8_t)(ndefFileId >> 8),(uint8_t)ndefFileId};
