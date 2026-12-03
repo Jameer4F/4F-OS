@@ -416,13 +416,12 @@ if(page==NFC_PAGE){
   t.setTextColor(TFT_WHITE,TFT_BLACK);
   t.drawString(nfcUidText.substring(0,22),8,111,2);
   t.setTextColor(TFT_CYAN,TFT_BLACK);
-  t.drawString(nfcNdefStatus.substring(0,25),8,145,1);
+  t.drawString(nfcNdefStatus.substring(0,38),8,119,1);
   t.setTextColor(TFT_WHITE,TFT_BLACK);
-  t.drawString(nfcNdefText.substring(0,25),8,165,1);
-  t.drawString(nfcNdefText.length()>25?nfcNdefText.substring(25,50):"",8,181,1);
+  t.drawString(nfcNdefText.substring(0,38),8,135,1);
+  t.drawString(nfcNdefText.length()>38?nfcNdefText.substring(38,76):"",8,146,1);
   t.setTextColor(0x7BEF,TFT_BLACK);
-  t.drawString("TYPE 2 NDEF / READ-ONLY",8,t.height()-25,1);
-  t.drawString("PRESS: RESET READ",8,t.height()-13,1);
+  t.drawString("READ-ONLY / PRESS: RESET",8,t.height()-13,1);
   return;
 }
 if(page==BT_PAGE){
