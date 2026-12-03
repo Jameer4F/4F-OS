@@ -817,7 +817,7 @@ else if(page==SD_PAGE&&sdReady){
   if(sdViewingText){
     t.setTextColor(TFT_CYAN,TFT_BLACK);t.drawString("TEXT PREVIEW / READ ONLY",8,51,1);
     int start=min((int)sdPreview.length(),cursor*196);int row=0;
-    if(cursor>0){int nextLine=sdPreview.indexOf('\\n',start);if(nextLine>=0)start=nextLine+1;}
+    if(cursor>0){int nextLine=sdPreview.indexOf('\n',start);if(nextLine>=0)start=nextLine+1;}
     while(start<(int)sdPreview.length()&&row<7){
       int end=sdPreview.indexOf('\n',start);if(end<0)end=sdPreview.length();
       String line=sdPreview.substring(start,end);
