@@ -21,6 +21,7 @@ int menuIndex = 0;
 long lastEncoder = 0;
 uint32_t frameNo = 0;
 uint32_t lastFrame = 0;
+uint32_t lastAudioPoll = 0;
 String statusLine = "READY / LOCAL MODE";
 
 void drawCurrent() {
@@ -34,9 +35,10 @@ void drawCurrent() {
     tft.setTextColor(GlassUI::TEXT, 0x294B);
     if (screen == Screen::Status) {
       tft.drawString("ESP32-S3  /  READY", 19, 52, 2);
-      tft.drawString("MODE: OFFLINE", 19, 76, 2);
+      tft.drawString("MODE: HYBRID READY", 19, 76, 2);
       tft.setTextColor(GlassUI::MUTED, 0x294B);
-      tft.drawString("VOICE DRIVER: PENDING", 19, 96, 1);
+      tft.drawString(String("MIC: ") + (Audio::microphoneReady() ? "READY" : "NOT FOUND"), 19, 96, 1);
+      tft.drawString(String("SPEAKER: ") + (Audio::speakerReady() ? "READY" : "NOT FOUND"), 19, 109, 1);
     } else {
       tft.drawString(screen == Screen::Notes ? "LOCAL NOTES" : "SYSTEM PREFERENCES", 19, 56, 2);
       tft.setTextColor(GlassUI::MUTED, 0x294B);
@@ -74,6 +76,24 @@ void handleSerialAssistant() {
   }
 }
 
+void handleAudioCapture() {
+  if (!Audio::isListening() || millis() - lastAudioPoll < 12) return;
+  lastAudioPoll = millis();
+  static int16_t samples[256];
+  const size_t count = Audio::readSamples(samples, 256, 10);
+  if (!count) return;
+
+  // Capture is intentionally a raw PCM milestone. No speech is uploaded,
+  // stored, or interpreted yet; offline speech recognition is the next stage.
+  uint32_t energy = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const int32_t value = samples[i];
+    energy += static_cast<uint32_t>(value < 0 ? -value : value);
+  }
+  const uint32_t averageLevel = energy / count;
+  if (averageLevel > 250) statusLine = "VOICE AUDIO CAPTURED / ASR NEXT";
+}
+
 void setup() {
   Serial.begin(115200);
   pinMode(Board::POWER_ENABLE, OUTPUT);
@@ -88,9 +108,13 @@ void setup() {
 
   tft.init();
   UI::begin(tft);
-  Audio::begin();
+  const bool audioStarted = Audio::begin();
+  Serial.printf("4F audio init: mic=%s speaker=%s\n",
+                Audio::microphoneReady() ? "ready" : "unavailable",
+                Audio::speakerReady() ? "ready" : "unavailable");
+  if (audioStarted) Audio::playReadyTone();
   drawCurrent();
-  Serial.println("4F OS starter booted. Type 'help' and press Enter to test the offline command engine.");
+  Serial.println("4F OS booted. User button toggles microphone capture. Type 'help' over serial for text commands.");
 }
 
 void loop() {
@@ -123,17 +147,30 @@ void loop() {
   static bool oldUser = true;
   const bool userNow = digitalRead(Board::USER_BUTTON);
   if (oldUser && !userNow) {
-    if (screen == Screen::Utilities) { Utilities::back(); if (!Utilities::isOpen()) screen = Screen::Home; drawCurrent(); delay(160); oldUser = userNow; return; }
-    screen = Screen::Home;
-    mood = Avatar::Mood::Listening;
-    statusLine = "VOICE INPUT NOT YET ENABLED";
-    drawCurrent();
+    if (screen == Screen::Utilities) {
+      Utilities::back();
+      if (!Utilities::isOpen()) screen = Screen::Home;
+      drawCurrent();
+    } else if (!Audio::isListening()) {
+      Audio::setListening(true);
+      mood = Avatar::Mood::Listening;
+      statusLine = Audio::microphoneReady() ? "LISTENING / OFFLINE AUDIO" : "MICROPHONE UNAVAILABLE";
+      Serial.println(statusLine);
+      drawCurrent();
+    } else {
+      Audio::setListening(false);
+      mood = Avatar::Mood::Idle;
+      statusLine = "CAPTURE ENDED / OFFLINE ASR NEXT";
+      Serial.println(statusLine);
+      drawCurrent();
+    }
     delay(160);
   }
   oldUser = userNow;
 
+  handleAudioCapture();
   handleSerialAssistant();
-  if (screen == Screen::Utilities) {
+  if (screen == Screen.Utilities) {
     Utilities::tick();
     static uint32_t lastUtilityDraw = 0;
     if (millis() - lastUtilityDraw >= 250) {
@@ -142,7 +179,7 @@ void loop() {
     }
   }
 
-  if (screen == Screen::Home && millis() - lastFrame > 90) {
+  if (screen == Screen.Home && millis() - lastFrame > 90) {
     lastFrame = millis();
     ++frameNo;
     UI::drawHome(tft, frameNo, mood, statusLine, menuIndex);
