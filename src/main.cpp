@@ -14,31 +14,33 @@ TFT_eSPI tft;
 RotaryEncoder encoder(Board::ENCODER_A, Board::ENCODER_B, RotaryEncoder::LatchMode::TWO03);
 CRGB leds[Board::LED_COUNT];
 
-enum class Screen : uint8_t { Home, Menu, Status, Notes, Settings, Utilities };
-Screen screen = Screen::Home;
+enum class AppScreen : uint8_t { Home, Menu, Status, Notes, Settings, Utilities };
+AppScreen screen = AppScreen::Home;
 Avatar::Mood mood = Avatar::Mood::Idle;
 int menuIndex = 0;
 long lastEncoder = 0;
 uint32_t frameNo = 0;
 uint32_t lastFrame = 0;
+uint32_t lastAudioPoll = 0;
 String statusLine = "READY / LOCAL MODE";
 
 void drawCurrent() {
-  if (screen == Screen::Utilities) Utilities::draw(tft);
-  else if (screen == Screen::Menu) UI::drawMenu(tft, menuIndex);
-  else if (screen == Screen::Status || screen == Screen::Notes || screen == Screen::Settings) {
-    const char *title = screen == Screen::Status ? "DEVICE STATUS" : screen == Screen::Notes ? "LOCAL NOTES" : "SETTINGS";
+  if (screen == AppScreen::Utilities) Utilities::draw(tft);
+  else if (screen == AppScreen::Menu) UI::drawMenu(tft, menuIndex);
+  else if (screen == AppScreen::Status || screen == AppScreen::Notes || screen == AppScreen::Settings) {
+    const char *title = screen == AppScreen::Status ? "DEVICE STATUS" : screen == AppScreen::Notes ? "LOCAL NOTES" : "SETTINGS";
     GlassUI::header(tft, title);
     GlassUI::glassButton(tft, 9, 39, tft.width()-18, 75, true);
     tft.setTextDatum(TL_DATUM);
     tft.setTextColor(GlassUI::TEXT, 0x294B);
-    if (screen == Screen::Status) {
+    if (screen == AppScreen::Status) {
       tft.drawString("ESP32-S3  /  READY", 19, 52, 2);
-      tft.drawString("MODE: OFFLINE", 19, 76, 2);
+      tft.drawString("MODE: HYBRID READY", 19, 76, 2);
       tft.setTextColor(GlassUI::MUTED, 0x294B);
-      tft.drawString("VOICE DRIVER: PENDING", 19, 96, 1);
+      tft.drawString(String("MIC: ") + (Audio::microphoneReady() ? "READY" : "NOT FOUND"), 19, 96, 1);
+      tft.drawString(String("SPEAKER: ") + (Audio::speakerReady() ? "READY" : "NOT FOUND"), 19, 109, 1);
     } else {
-      tft.drawString(screen == Screen::Notes ? "LOCAL NOTES" : "SYSTEM PREFERENCES", 19, 56, 2);
+      tft.drawString(screen == AppScreen::Notes ? "LOCAL NOTES" : "SYSTEM PREFERENCES", 19, 56, 2);
       tft.setTextColor(GlassUI::MUTED, 0x294B);
       tft.drawString("THIS SECTION IS PLANNED", 19, 84, 1);
     }
@@ -50,11 +52,11 @@ void drawCurrent() {
 
 void openSelected() {
   switch (menuIndex) {
-    case 0: screen = Screen::Home; statusLine = "4F IS READY"; mood = Avatar::Mood::Happy; break;
-    case 1: screen = Screen::Status; break;
-    case 2: screen = Screen::Notes; break;
-    case 3: screen = Screen::Settings; break;
-    case 4: screen = Screen::Utilities; Utilities::begin(); break;
+    case 0: screen = AppScreen::Home; statusLine = "4F IS READY"; mood = Avatar::Mood::Happy; break;
+    case 1: screen = AppScreen::Status; break;
+    case 2: screen = AppScreen::Notes; break;
+    case 3: screen = AppScreen::Settings; break;
+    case 4: screen = AppScreen::Utilities; Utilities::begin(); break;
   }
   drawCurrent();
 }
@@ -69,9 +71,27 @@ void handleSerialAssistant() {
     Serial.print("4F: ");
     Serial.println(statusLine);
     mood = Avatar::Mood::Speaking;
-    screen = Screen::Home;
+    screen = AppScreen::Home;
     drawCurrent();
   }
+}
+
+void handleAudioCapture() {
+  if (!Audio::isListening() || millis() - lastAudioPoll < 12) return;
+  lastAudioPoll = millis();
+  static int16_t samples[256];
+  const size_t count = Audio::readSamples(samples, 256, 10);
+  if (!count) return;
+
+  // Capture is intentionally a raw PCM milestone. No speech is uploaded,
+  // stored, or interpreted yet; offline speech recognition is the next stage.
+  uint32_t energy = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const int32_t value = samples[i];
+    energy += static_cast<uint32_t>(value < 0 ? -value : value);
+  }
+  const uint32_t averageLevel = energy / count;
+  if (averageLevel > 250) statusLine = "VOICE AUDIO CAPTURED / ASR NEXT";
 }
 
 void setup() {
@@ -88,9 +108,13 @@ void setup() {
 
   tft.init();
   UI::begin(tft);
-  Audio::begin();
+  const bool audioStarted = Audio::begin();
+  Serial.printf("4F audio init: mic=%s speaker=%s\n",
+                Audio::microphoneReady() ? "ready" : "unavailable",
+                Audio::speakerReady() ? "ready" : "unavailable");
+  if (audioStarted) Audio::playReadyTone();
   drawCurrent();
-  Serial.println("4F OS starter booted. Type 'help' and press Enter to test the offline command engine.");
+  Serial.println("4F OS booted. User button toggles microphone capture. Type 'help' over serial for text commands.");
 }
 
 void loop() {
@@ -99,10 +123,10 @@ void loop() {
   if (newPos != lastEncoder) {
     const long delta = newPos - lastEncoder;
     lastEncoder = newPos;
-    if (screen == Screen::Menu) {
+    if (screen == AppScreen::Menu) {
       menuIndex = (menuIndex + (delta > 0 ? 1 : -1) + 5) % 5;
       drawCurrent();
-    } else if (screen == Screen::Utilities) {
+    } else if (screen == AppScreen::Utilities) {
       Utilities::move(delta > 0 ? 1 : -1);
       drawCurrent();
     }
@@ -111,10 +135,10 @@ void loop() {
   static bool oldEnc = true;
   const bool encNow = digitalRead(Board::ENCODER_KEY);
   if (oldEnc && !encNow) {
-    if (screen == Screen::Home) screen = Screen::Menu;
-    else if (screen == Screen::Menu) openSelected();
-    else if (screen == Screen::Utilities) { Utilities::select(); if (!Utilities::isOpen()) screen = Screen::Home; }
-    else { screen = Screen::Home; mood = Avatar::Mood::Idle; }
+    if (screen == AppScreen::Home) screen = AppScreen::Menu;
+    else if (screen == AppScreen::Menu) openSelected();
+    else if (screen == AppScreen::Utilities) { Utilities::select(); if (!Utilities::isOpen()) screen = AppScreen::Home; }
+    else { screen = AppScreen::Home; mood = Avatar::Mood::Idle; }
     drawCurrent();
     delay(160);
   }
@@ -123,17 +147,30 @@ void loop() {
   static bool oldUser = true;
   const bool userNow = digitalRead(Board::USER_BUTTON);
   if (oldUser && !userNow) {
-    if (screen == Screen::Utilities) { Utilities::back(); if (!Utilities::isOpen()) screen = Screen::Home; drawCurrent(); delay(160); oldUser = userNow; return; }
-    screen = Screen::Home;
-    mood = Avatar::Mood::Listening;
-    statusLine = "VOICE INPUT NOT YET ENABLED";
-    drawCurrent();
+    if (screen == AppScreen::Utilities) {
+      Utilities::back();
+      if (!Utilities::isOpen()) screen = AppScreen::Home;
+      drawCurrent();
+    } else if (!Audio::isListening()) {
+      Audio::setListening(true);
+      mood = Avatar::Mood::Listening;
+      statusLine = Audio::microphoneReady() ? "LISTENING / OFFLINE AUDIO" : "MICROPHONE UNAVAILABLE";
+      Serial.println(statusLine);
+      drawCurrent();
+    } else {
+      Audio::setListening(false);
+      mood = Avatar::Mood::Idle;
+      statusLine = "CAPTURE ENDED / OFFLINE ASR NEXT";
+      Serial.println(statusLine);
+      drawCurrent();
+    }
     delay(160);
   }
   oldUser = userNow;
 
+  handleAudioCapture();
   handleSerialAssistant();
-  if (screen == Screen::Utilities) {
+  if (screen == Screen.Utilities) {
     Utilities::tick();
     static uint32_t lastUtilityDraw = 0;
     if (millis() - lastUtilityDraw >= 250) {
@@ -142,7 +179,7 @@ void loop() {
     }
   }
 
-  if (screen == Screen::Home && millis() - lastFrame > 90) {
+  if (screen == Screen.Home && millis() - lastFrame > 90) {
     lastFrame = millis();
     ++frameNo;
     UI::drawHome(tft, frameNo, mood, statusLine, menuIndex);
