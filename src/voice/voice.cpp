@@ -262,3 +262,105 @@ void sendMicrophoneChunk() {
   socket.sendTXT(message);
 }
 
+bool Voice::begin() {
+  if (initialized) return true;
+
+  speakerQueue = xQueueCreate(SPEAKER_QUEUE_LENGTH, sizeof(SpeakerChunk));
+  if (!speakerQueue) {
+    currentStatus = "AUDIO QUEUE UNAVAILABLE";
+    return false;
+  }
+
+  if (xTaskCreatePinnedToCore(speakerTask, "4F speaker", 4096, nullptr, 1,
+                              &speakerTaskHandle, 1) != pdPASS) {
+    vQueueDelete(speakerQueue);
+    speakerQueue = nullptr;
+    currentStatus = "AUDIO TASK UNAVAILABLE";
+    return false;
+  }
+
+  socket.onEvent(onSocketEvent);
+  socket.setReconnectInterval(3000);
+  socket.enableHeartbeat(15000, 3000, 2);
+  initialized = true;
+  currentStatus = voiceConfigurationAvailable()
+      ? "VOICE READY TO CONNECT" : "VOICE CONFIGURATION REQUIRED";
+  return true;
+}
+
+bool Voice::start() {
+  if (!initialized && !begin()) return false;
+  if (active) return true;
+
+  if (!voiceConfigurationAvailable()) {
+    currentStatus = "VOICE SETUP REQUIRED";
+    return false;
+  }
+  if (!Audio::microphoneReady() || !Audio::speakerReady()) {
+    currentStatus = "MIC / SPEAKER UNAVAILABLE";
+    return false;
+  }
+
+  active = true;
+  sessionReady = false;
+  speaking = false;
+  outputComplete = false;
+  lastMicSend = 0;
+  userText = "Listening for your voice...";
+  assistantText = "I'm connecting to the secure voice service.";
+  currentStatus = "CONNECTING TO WI-FI";
+  Audio::setListening(false);
+
+  WiFi.mode(WIFI_STA);
+  if (WiFi.status() != WL_CONNECTED) {
+    WiFi.begin(VOICE_WIFI_SSID, VOICE_WIFI_PASSWORD);
+  }
+  return true;
+}
+
+void Voice::stop() {
+  active = false;
+  sessionReady = false;
+  speaking = false;
+  outputComplete = false;
+  Audio::setListening(false);
+
+  if (socketStarted) {
+    socket.disconnect();
+    socketStarted = false;
+  }
+  if (speakerQueue) xQueueReset(speakerQueue);
+  currentStatus = "VOICE STOPPED";
+  userText = "Voice chat stopped.";
+}
+
+void Voice::tick() {
+  if (!initialized) return;
+
+  if (active && WiFi.status() != WL_CONNECTED) {
+    sessionReady = false;
+    Audio::setListening(false);
+    currentStatus = "CONNECTING TO WI-FI";
+  }
+
+  if (active && WiFi.status() == WL_CONNECTED && !socketStarted) {
+    // Certificate validation is mandatory. The CA PEM is supplied in the
+    // private, gitignored voice_secrets.h file; insecure TLS is never used.
+    String headers = String("X-Device-Token: ") + VOICE_DEVICE_TOKEN + "\r\n";
+    socket.setExtraHeaders(headers.c_str());
+    socket.beginSslWithCA(VOICE_GATEWAY_HOST, VOICE_GATEWAY_PORT,
+                          VOICE_GATEWAY_PATH, VOICE_GATEWAY_CA_CERT);
+    socketStarted = true;
+    currentStatus = "OPENING VERIFIED TLS LINK";
+  }
+
+  if (socketStarted) socket.loop();
+  if (active && sessionReady) sendMicrophoneChunk();
+}
+
+bool Voice::isActive() { return active; }
+bool Voice::isConnected() { return active && sessionReady && socket.isConnected(); }
+bool Voice::isSpeaking() { return speaking; }
+String Voice::status() { return currentStatus; }
+String Voice::lastUserMessage() { return userText; }
+String Voice::lastAssistantMessage() { return assistantText; }
