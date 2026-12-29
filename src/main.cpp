@@ -6,6 +6,7 @@
 #include "avatar/avatar.h"
 #include "audio/audio.h"
 #include "app/assistant.h"
+#include "voice/voice.h"
 #include "ui/ui.h"
 #include "ui/chat.h"
 #include "ui/glass.h"
@@ -22,11 +23,21 @@ int menuIndex = 0;
 long lastEncoder = 0;
 uint32_t frameNo = 0;
 uint32_t lastFrame = 0;
-uint32_t lastAudioPoll = 0;
 String statusLine = "READY / LOCAL MODE";
-String lastUserMessage = "Tap the button to talk.";
-String lastAssistantMessage = "Hello. I'm 4F. I'm ready when you are.";
-String assistantStatus = "LOCAL PREVIEW / AI SERVER NOT CONNECTED";
+String lastUserMessage = "Press the user button to start voice chat.";
+String lastAssistantMessage = "Hi. I'm 4F. I'm ready to listen.";
+String assistantStatus = "VOICE CONFIGURATION REQUIRED";
+
+void syncAssistantView() {
+  if (!Voice::isActive()) return;
+  assistantStatus = Voice::status();
+  lastUserMessage = Voice::lastUserMessage();
+  lastAssistantMessage = Voice::lastAssistantMessage();
+
+  if (Voice::isSpeaking()) mood = Avatar::Mood::Speaking;
+  else if (assistantStatus.indexOf("THINKING") >= 0) mood = Avatar::Mood::Thinking;
+  else if (Voice::isConnected()) mood = Avatar::Mood::Listening;
+}
 
 void drawCurrent() {
   if (screen == AppScreen::Utilities) {
@@ -34,6 +45,7 @@ void drawCurrent() {
   } else if (screen == AppScreen::Menu) {
     UI::drawMenu(tft, menuIndex);
   } else if (screen == AppScreen::Assistant) {
+    syncAssistantView();
     ChatUI::draw(tft, frameNo, mood, lastUserMessage,
                  lastAssistantMessage, assistantStatus);
   } else if (screen == AppScreen::Status || screen == AppScreen::Notes ||
@@ -46,7 +58,7 @@ void drawCurrent() {
     tft.setTextColor(GlassUI::TEXT, 0x294B);
     if (screen == AppScreen::Status) {
       tft.drawString("ESP32-S3  /  READY", 19, 52, 2);
-      tft.drawString("MODE: HYBRID READY", 19, 76, 2);
+      tft.drawString("VOICE CHAT READY", 19, 76, 2);
       tft.setTextColor(GlassUI::MUTED, 0x294B);
       tft.drawString(String("MIC: ") + (Audio::microphoneReady() ? "READY" : "NOT FOUND"), 19, 96, 1);
       tft.drawString(String("SPEAKER: ") + (Audio::speakerReady() ? "READY" : "NOT FOUND"), 19, 109, 1);
@@ -66,7 +78,7 @@ void openSelected() {
     case 0:
       screen = AppScreen::Assistant;
       mood = Avatar::Mood::Happy;
-      assistantStatus = "LOCAL PREVIEW / AI SERVER NOT CONNECTED";
+      assistantStatus = Voice::status();
       break;
     case 1: screen = AppScreen::Status; break;
     case 2: screen = AppScreen::Notes; break;
@@ -88,31 +100,12 @@ void handleSerialAssistant() {
   assistantStatus = "LOCAL DEMO RESPONSE";
   drawCurrent();
 
-  // This remains an offline preview until the secure gateway is configured.
+  // Serial remains a local UI test path; live conversations use the voice gateway.
   lastAssistantMessage = Assistant::replyTo(command);
   Serial.print("4F: ");
   Serial.println(lastAssistantMessage);
   mood = Avatar::Mood::Speaking;
   drawCurrent();
-}
-
-void handleAudioCapture() {
-  if (!Audio::isListening() || millis() - lastAudioPoll < 12) return;
-  lastAudioPoll = millis();
-  static int16_t samples[256];
-  const size_t count = Audio::readSamples(samples, 256, 10);
-  if (!count) return;
-
-  // Phase 1 proves microphone input only. Audio is not uploaded or saved.
-  uint32_t energy = 0;
-  for (size_t i = 0; i < count; ++i) {
-    const int32_t value = samples[i];
-    energy += static_cast<uint32_t>(value < 0 ? -value : value);
-  }
-  const uint32_t averageLevel = energy / count;
-  if (averageLevel > 250) {
-    assistantStatus = "MIC SIGNAL DETECTED / SPEECH LINK NEXT";
-  }
 }
 
 void setup() {
@@ -130,12 +123,15 @@ void setup() {
   tft.init();
   UI::begin(tft);
   const bool audioStarted = Audio::begin();
-  Serial.printf("4F audio init: mic=%s speaker=%s\n",
+  const bool voiceStarted = Voice::begin();
+  Serial.printf("4F audio init: mic=%s speaker=%s voice=%s\n",
                 Audio::microphoneReady() ? "ready" : "unavailable",
-                Audio::speakerReady() ? "ready" : "unavailable");
+                Audio::speakerReady() ? "ready" : "unavailable",
+                voiceStarted ? "ready" : "unavailable");
   if (audioStarted) Audio::playReadyTone();
+  assistantStatus = Voice::status();
   drawCurrent();
-  Serial.println("4F OS booted. Open 4F AI from the menu. USB Serial text is available for local UI testing.");
+  Serial.println("4F OS booted. Open 4F AI and press the user button to start/stop voice chat.");
 }
 
 void loop() {
@@ -164,7 +160,7 @@ void loop() {
       Utilities::select();
       if (!Utilities::isOpen()) screen = AppScreen::Home;
     } else if (screen == AppScreen::Assistant) {
-      Audio::setListening(false);
+      Voice::stop();
       screen = AppScreen::Menu;
       mood = Avatar::Mood::Idle;
     } else {
@@ -184,27 +180,23 @@ void loop() {
       if (!Utilities::isOpen()) screen = AppScreen::Home;
       drawCurrent();
     } else {
-      if (screen != AppScreen::Assistant) screen = AppScreen::Assistant;
-      if (!Audio::isListening()) {
-        Audio::setListening(true);
-        mood = Avatar::Mood::Listening;
-        assistantStatus = Audio::microphoneReady()
-            ? "LISTENING / SPEECH LINK NOT CONNECTED"
-            : "MICROPHONE UNAVAILABLE";
-        Serial.println(assistantStatus);
-      } else {
-        Audio::setListening(false);
+      screen = AppScreen::Assistant;
+      if (Voice::isActive()) {
+        Voice::stop();
         mood = Avatar::Mood::Idle;
-        assistantStatus = "CAPTURE STOPPED / NOT UPLOADED";
-        Serial.println(assistantStatus);
+      } else if (Voice::start()) {
+        mood = Avatar::Mood::Listening;
+      } else {
+        mood = Avatar::Mood::Idle;
       }
+      syncAssistantView();
       drawCurrent();
     }
     delay(160);
   }
   oldUser = userNow;
 
-  handleAudioCapture();
+  Voice::tick();
   handleSerialAssistant();
 
   if (screen == AppScreen::Utilities) {
@@ -221,6 +213,7 @@ void loop() {
     lastFrame = millis();
     ++frameNo;
     if (screen == AppScreen::Assistant) {
+      syncAssistantView();
       ChatUI::draw(tft, frameNo, mood, lastUserMessage,
                    lastAssistantMessage, assistantStatus);
     } else {
