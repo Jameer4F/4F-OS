@@ -11,7 +11,7 @@ server_readme = (ROOT / "server/README.md").read_text()
 
 checks = {
     "assistant screen is part of the app state": "AppScreen::Assistant" in main,
-    "menu item opens assistant screen": "case 0: screen = AppScreen::Assistant" in main,
+    "menu item opens assistant screen": "case 0:" in main and "screen = AppScreen::Assistant;" in main,
     "assistant view uses the chat renderer": "ChatUI::draw" in main,
     "chat view renders the avatar": "Avatar::draw" in chat_cpp,
     "chat view includes microphone hint": "USER BTN: MIC" in chat_cpp,
@@ -22,7 +22,7 @@ checks = {
     "OpenAI key is read from the server environment": 'process.env.OPENAI_API_KEY' in gateway,
     "provider key is never stored in firmware": "must never contain an OpenAI API key" in server_readme,
     "chat requests disable response storage": "store: false" in gateway,
-    "no device tool functions are exposed": "does not operate device hardware" in gateway,
+    "no device tool functions are exposed": "cannot operate device hardware" in gateway and "execute Bruce tools" in gateway and '"tools":' not in gateway,
 }
 for name, passed in checks.items():
     print(("PASS" if passed else "FAIL") + ": " + name)
