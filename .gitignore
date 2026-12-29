@@ -1,3 +1,7 @@
 .pio/
 .vscode/
 .DS_Store
+include/voice_secrets.h
+server/.env
+server/node_modules/
+*.log
