@@ -22,7 +22,7 @@ checks = {
     "OpenAI key is read from the server environment": 'process.env.OPENAI_API_KEY' in gateway,
     "provider key is never stored in firmware": "must never contain an OpenAI API key" in server_readme,
     "chat requests disable response storage": "store: false" in gateway,
-    "no device tool functions are exposed": "cannot operate device hardware" in gateway and "execute Bruce tools" in gateway and '"tools":' not in gateway,
+    "no device tool functions are exposed": "cannot operate Bruce hardware" in gateway and "execute Bruce tools" in gateway and '"tools":' not in gateway,
 }
 for name, passed in checks.items():
     print(("PASS" if passed else "FAIL") + ": " + name)
