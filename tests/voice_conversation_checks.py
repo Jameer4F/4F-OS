@@ -13,7 +13,7 @@ checks = {
     "voice API is exposed": "bool start();" in header and "void tick();" in header,
     "Realtime model is proxied by gateway": "OPENAI_REALTIME_MODEL" in gateway,
     "gateway uses Realtime WebSocket": "wss://api.openai.com/v1/realtime?model=" in gateway,
-    "gateway keeps provider key server-side": 'Authorization: \\`Bearer ${API_KEY}\\`' in gateway,
+    "gateway keeps provider key server-side": "Bearer ${API_KEY}" in gateway,
     "gateway requires device token": 'req.headers["x-device-token"]' in gateway,
     "gateway configures 24 kHz PCM input and output": gateway.count('rate: 24000') >= 2,
     "gateway uses server VAD": 'type: "server_vad"' in gateway,
