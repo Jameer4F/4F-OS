@@ -13,7 +13,6 @@
 #include "voice_config.h"
 
 namespace {
-constexpr uint32_t AUDIO_RATE = 24000;
 constexpr size_t MIC_INPUT_SAMPLES = 320;       // 20 ms at the PDM driver's 16 kHz
 constexpr size_t MIC_OUTPUT_SAMPLES = 480;      // Resampled to 24 kHz for Realtime
 constexpr size_t MAX_DECODED_SAMPLES = 4096;
@@ -104,15 +103,6 @@ size_t decodeBase64(const char *input, size_t inputLength,
     }
   }
   return out;
-}
-
-void setState(const char *state, bool readyForMic) {
-  currentStatus = state;
-  if (readyForMic && active && sessionReady && !speaking) {
-    Audio::setListening(true);
-  } else {
-    Audio::setListening(false);
-  }
 }
 
 void speakerTask(void *unused) {
