@@ -7,6 +7,7 @@
 #include "audio/audio.h"
 #include "app/assistant.h"
 #include "ui/ui.h"
+#include "ui/chat.h"
 #include "ui/glass.h"
 #include "utilities/utilities.h"
 
@@ -14,7 +15,7 @@ TFT_eSPI tft;
 RotaryEncoder encoder(Board::ENCODER_A, Board::ENCODER_B, RotaryEncoder::LatchMode::TWO03);
 CRGB leds[Board::LED_COUNT];
 
-enum class AppScreen : uint8_t { Home, Menu, Status, Notes, Settings, Utilities };
+enum class AppScreen : uint8_t { Home, Menu, Assistant, Status, Notes, Settings, Utilities };
 AppScreen screen = AppScreen::Home;
 Avatar::Mood mood = Avatar::Mood::Idle;
 int menuIndex = 0;
@@ -23,12 +24,22 @@ uint32_t frameNo = 0;
 uint32_t lastFrame = 0;
 uint32_t lastAudioPoll = 0;
 String statusLine = "READY / LOCAL MODE";
+String lastUserMessage = "Tap the button to talk.";
+String lastAssistantMessage = "Hello. I'm 4F. I'm ready when you are.";
+String assistantStatus = "LOCAL PREVIEW / AI SERVER NOT CONNECTED";
 
 void drawCurrent() {
-  if (screen == AppScreen::Utilities) Utilities::draw(tft);
-  else if (screen == AppScreen::Menu) UI::drawMenu(tft, menuIndex);
-  else if (screen == AppScreen::Status || screen == AppScreen::Notes || screen == AppScreen::Settings) {
-    const char *title = screen == AppScreen::Status ? "DEVICE STATUS" : screen == AppScreen::Notes ? "LOCAL NOTES" : "SETTINGS";
+  if (screen == AppScreen::Utilities) {
+    Utilities::draw(tft);
+  } else if (screen == AppScreen::Menu) {
+    UI::drawMenu(tft, menuIndex);
+  } else if (screen == AppScreen::Assistant) {
+    ChatUI::draw(tft, frameNo, mood, lastUserMessage,
+                 lastAssistantMessage, assistantStatus);
+  } else if (screen == AppScreen::Status || screen == AppScreen::Notes ||
+             screen == AppScreen::Settings) {
+    const char *title = screen == AppScreen::Status ? "DEVICE STATUS" :
+                        screen == AppScreen::Notes ? "LOCAL NOTES" : "SETTINGS";
     GlassUI::header(tft, title);
     GlassUI::glassButton(tft, 9, 39, tft.width()-18, 75, true);
     tft.setTextDatum(TL_DATUM);
@@ -52,7 +63,11 @@ void drawCurrent() {
 
 void openSelected() {
   switch (menuIndex) {
-    case 0: screen = AppScreen::Home; statusLine = "4F IS READY"; mood = Avatar::Mood::Happy; break;
+    case 0:
+      screen = AppScreen::Assistant;
+      mood = Avatar::Mood::Happy;
+      assistantStatus = "LOCAL PREVIEW / AI SERVER NOT CONNECTED";
+      break;
     case 1: screen = AppScreen::Status; break;
     case 2: screen = AppScreen::Notes; break;
     case 3: screen = AppScreen::Settings; break;
@@ -65,15 +80,20 @@ void handleSerialAssistant() {
   if (!Serial.available()) return;
   String command = Serial.readStringUntil('\n');
   command.trim();
-  if (command.length()) {
-    mood = Avatar::Mood::Thinking;
-    statusLine = Assistant::replyTo(command);
-    Serial.print("4F: ");
-    Serial.println(statusLine);
-    mood = Avatar::Mood::Speaking;
-    screen = AppScreen::Home;
-    drawCurrent();
-  }
+  if (!command.length()) return;
+
+  lastUserMessage = command;
+  mood = Avatar::Mood::Thinking;
+  screen = AppScreen::Assistant;
+  assistantStatus = "LOCAL DEMO RESPONSE";
+  drawCurrent();
+
+  // This remains an offline preview until the secure gateway is configured.
+  lastAssistantMessage = Assistant::replyTo(command);
+  Serial.print("4F: ");
+  Serial.println(lastAssistantMessage);
+  mood = Avatar::Mood::Speaking;
+  drawCurrent();
 }
 
 void handleAudioCapture() {
@@ -83,15 +103,16 @@ void handleAudioCapture() {
   const size_t count = Audio::readSamples(samples, 256, 10);
   if (!count) return;
 
-  // Capture is intentionally a raw PCM milestone. No speech is uploaded,
-  // stored, or interpreted yet; offline speech recognition is the next stage.
+  // Phase 1 proves microphone input only. Audio is not uploaded or saved.
   uint32_t energy = 0;
   for (size_t i = 0; i < count; ++i) {
     const int32_t value = samples[i];
     energy += static_cast<uint32_t>(value < 0 ? -value : value);
   }
   const uint32_t averageLevel = energy / count;
-  if (averageLevel > 250) statusLine = "VOICE AUDIO CAPTURED / ASR NEXT";
+  if (averageLevel > 250) {
+    assistantStatus = "MIC SIGNAL DETECTED / SPEECH LINK NEXT";
+  }
 }
 
 void setup() {
@@ -103,7 +124,7 @@ void setup() {
 
   FastLED.addLeds<WS2812, Board::LED_DATA, GRB>(leds, Board::LED_COUNT);
   FastLED.setBrightness(28);
-  fill_solid(leds, Board::LED_COUNT, CRGB(0, 90, 110));
+  fill_solid(leds, Board::LED_COUNT, CRGB(95, 14, 135));
   FastLED.show();
 
   tft.init();
@@ -114,7 +135,7 @@ void setup() {
                 Audio::speakerReady() ? "ready" : "unavailable");
   if (audioStarted) Audio::playReadyTone();
   drawCurrent();
-  Serial.println("4F OS booted. User button toggles microphone capture. Type 'help' over serial for text commands.");
+  Serial.println("4F OS booted. Open 4F AI from the menu. USB Serial text is available for local UI testing.");
 }
 
 void loop() {
@@ -135,10 +156,21 @@ void loop() {
   static bool oldEnc = true;
   const bool encNow = digitalRead(Board::ENCODER_KEY);
   if (oldEnc && !encNow) {
-    if (screen == AppScreen::Home) screen = AppScreen::Menu;
-    else if (screen == AppScreen::Menu) openSelected();
-    else if (screen == AppScreen::Utilities) { Utilities::select(); if (!Utilities::isOpen()) screen = AppScreen::Home; }
-    else { screen = AppScreen::Home; mood = Avatar::Mood::Idle; }
+    if (screen == AppScreen::Home) {
+      screen = AppScreen::Menu;
+    } else if (screen == AppScreen::Menu) {
+      openSelected();
+    } else if (screen == AppScreen::Utilities) {
+      Utilities::select();
+      if (!Utilities::isOpen()) screen = AppScreen::Home;
+    } else if (screen == AppScreen::Assistant) {
+      Audio::setListening(false);
+      screen = AppScreen::Menu;
+      mood = Avatar::Mood::Idle;
+    } else {
+      screen = AppScreen::Home;
+      mood = Avatar::Mood::Idle;
+    }
     drawCurrent();
     delay(160);
   }
@@ -151,17 +183,21 @@ void loop() {
       Utilities::back();
       if (!Utilities::isOpen()) screen = AppScreen::Home;
       drawCurrent();
-    } else if (!Audio::isListening()) {
-      Audio::setListening(true);
-      mood = Avatar::Mood::Listening;
-      statusLine = Audio::microphoneReady() ? "LISTENING / OFFLINE AUDIO" : "MICROPHONE UNAVAILABLE";
-      Serial.println(statusLine);
-      drawCurrent();
     } else {
-      Audio::setListening(false);
-      mood = Avatar::Mood::Idle;
-      statusLine = "CAPTURE ENDED / OFFLINE ASR NEXT";
-      Serial.println(statusLine);
+      if (screen != AppScreen::Assistant) screen = AppScreen::Assistant;
+      if (!Audio::isListening()) {
+        Audio::setListening(true);
+        mood = Avatar::Mood::Listening;
+        assistantStatus = Audio::microphoneReady()
+            ? "LISTENING / SPEECH LINK NOT CONNECTED"
+            : "MICROPHONE UNAVAILABLE";
+        Serial.println(assistantStatus);
+      } else {
+        Audio::setListening(false);
+        mood = Avatar::Mood::Idle;
+        assistantStatus = "CAPTURE STOPPED / NOT UPLOADED";
+        Serial.println(assistantStatus);
+      }
       drawCurrent();
     }
     delay(160);
@@ -170,7 +206,8 @@ void loop() {
 
   handleAudioCapture();
   handleSerialAssistant();
-  if (screen == Screen.Utilities) {
+
+  if (screen == AppScreen::Utilities) {
     Utilities::tick();
     static uint32_t lastUtilityDraw = 0;
     if (millis() - lastUtilityDraw >= 250) {
@@ -179,10 +216,18 @@ void loop() {
     }
   }
 
-  if (screen == Screen.Home && millis() - lastFrame > 90) {
+  if ((screen == AppScreen::Home || screen == AppScreen::Assistant) &&
+      millis() - lastFrame > 90) {
     lastFrame = millis();
     ++frameNo;
-    UI::drawHome(tft, frameNo, mood, statusLine, menuIndex);
-    if (mood == Avatar::Mood::Speaking && frameNo % 28 == 0) mood = Avatar::Mood::Idle;
+    if (screen == AppScreen::Assistant) {
+      ChatUI::draw(tft, frameNo, mood, lastUserMessage,
+                   lastAssistantMessage, assistantStatus);
+    } else {
+      UI::drawHome(tft, frameNo, mood, statusLine, menuIndex);
+    }
+    if (mood == Avatar::Mood::Speaking && frameNo % 28 == 0) {
+      mood = Avatar::Mood::Idle;
+    }
   }
 }
