@@ -19,6 +19,7 @@ int drawWrapped(TFT_eSPI &tft, const String &source, int x, int y,
       const int space = text.lastIndexOf(' ', end - 1);
       if (space > offset) split = space;
     }
+
     String line = text.substring(offset, split);
     line.trim();
     tft.setTextColor(color, GlassUI::BG);
@@ -26,10 +27,6 @@ int drawWrapped(TFT_eSPI &tft, const String &source, int x, int y,
     offset = split;
     while (offset < text.length() && text[offset] == ' ') ++offset;
     ++lines;
-  }
-  if (offset < text.length() && lines > 0) {
-    String lastLine = text.substring(x, x); // empty String without an extra buffer
-    (void)lastLine;
   }
   return lines;
 }
@@ -49,10 +46,14 @@ void ChatUI::draw(TFT_eSPI &tft, uint32_t frame, Avatar::Mood mood,
   tft.drawString("4F", 9, 72, 1);
   drawWrapped(tft, assistantMessage, 9, 84, 27, 4, GlassUI::TEXT);
 
-  // The right-hand portrait is intentionally compact and animated.
-  Avatar::draw(tft, 253, 88, frame, mood);
+  // The animated portrait stays on the right, clear of the chat text.
+  Avatar::draw(tft, 253, 80, frame, mood);
 
   tft.setTextColor(GlassUI::MUTED, GlassUI::BG);
   tft.drawString(status.substring(0, 28), 9, 134, 1);
-  GlassUI::footer(tft, "ENCODER: BACK   USER BTN: MIC");
+  tft.drawFastHLine(8, 153, tft.width()-16, 0x3186);
+  tft.setTextDatum(BC_DATUM);
+  tft.setTextColor(GlassUI::MUTED, GlassUI::BG);
+  tft.drawString("ENCODER: BACK   USER BTN: MIC", tft.width()/2, 169, 1);
+  tft.setTextDatum(TL_DATUM);
 }
