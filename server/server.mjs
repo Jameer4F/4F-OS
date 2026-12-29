@@ -84,7 +84,9 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 404, { error: "not_found" });
   }
 
-  if (!safeTokenMatch(req.headers["x-device-token"], DEVICE_TOKEN)) {
+  const headerToken = req.headers["x-device-token"];
+  const providedToken = Array.isArray(headerToken) ? headerToken[0] : headerToken;
+  if (!safeTokenMatch(providedToken, DEVICE_TOKEN)) {
     return sendJson(res, 401, { error: "unauthorized" });
   }
 
