@@ -8,7 +8,8 @@
 namespace {
 constexpr i2s_port_t MIC_PORT = I2S_NUM_0;
 constexpr i2s_port_t SPEAKER_PORT = I2S_NUM_1;
-constexpr uint32_t SAMPLE_RATE = 16000;
+constexpr uint32_t MIC_SAMPLE_RATE = 16000;
+constexpr uint32_t SPEAKER_SAMPLE_RATE = 24000;
 constexpr size_t DMA_BUFFER_COUNT = 6;
 constexpr size_t DMA_BUFFER_LENGTH = 256;
 constexpr size_t OUTPUT_CHUNK_FRAMES = 128;
@@ -21,7 +22,7 @@ int16_t outputFrames[OUTPUT_CHUNK_FRAMES * 2];
 bool beginMicrophone() {
   i2s_config_t config = {};
   config.mode = static_cast<i2s_mode_t>(I2S_MODE_MASTER | I2S_MODE_RX | I2S_MODE_PDM);
-  config.sample_rate = SAMPLE_RATE;
+  config.sample_rate = MIC_SAMPLE_RATE;
   config.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
   config.channel_format = I2S_CHANNEL_FMT_ONLY_LEFT;
   config.communication_format = I2S_COMM_FORMAT_STAND_I2S;
@@ -54,7 +55,7 @@ bool beginMicrophone() {
 bool beginSpeaker() {
   i2s_config_t config = {};
   config.mode = static_cast<i2s_mode_t>(I2S_MODE_MASTER | I2S_MODE_TX);
-  config.sample_rate = SAMPLE_RATE;
+  config.sample_rate = SPEAKER_SAMPLE_RATE;
   config.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
   config.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
   config.communication_format = I2S_COMM_FORMAT_STAND_I2S;
@@ -94,7 +95,7 @@ void Audio::playReadyTone() {
   for (size_t i = 0; i < 320; ++i) {
     const float envelope = 1.0f - (static_cast<float>(i) / 320.0f);
     tone[i] = static_cast<int16_t>(4500.0f * envelope *
-        sinf(2.0f * 3.14159265f * 660.0f * static_cast<float>(i) / SAMPLE_RATE));
+        sinf(2.0f * 3.14159265f * 660.0f * static_cast<float>(i) / SPEAKER_SAMPLE_RATE));
   }
   writeSamples(tone, 320);
 }
