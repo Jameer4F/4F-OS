@@ -47,7 +47,7 @@ void ChatUI::draw(TFT_eSPI &tft, uint32_t frame, Avatar::Mood mood,
   drawWrapped(tft, assistantMessage, 9, 84, 27, 4, GlassUI::TEXT);
 
   // The animated portrait stays on the right, clear of the chat text.
-  Avatar::draw(tft, 253, 80, frame, mood);
+  Avatar::draw(tft, 253, 76, frame, mood);
 
   tft.setTextColor(GlassUI::MUTED, GlassUI::BG);
   tft.drawString(status.substring(0, 28), 9, 134, 1);
