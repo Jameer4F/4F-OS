@@ -262,6 +262,8 @@ void sendMicrophoneChunk() {
   socket.sendTXT(message);
 }
 
+}  // namespace
+
 bool Voice::begin() {
   if (initialized) return true;
 
