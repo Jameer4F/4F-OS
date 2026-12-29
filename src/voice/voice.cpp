@@ -14,7 +14,8 @@
 
 namespace {
 constexpr uint32_t AUDIO_RATE = 24000;
-constexpr size_t MIC_CHUNK_SAMPLES = 480;       // 20 ms at 24 kHz
+constexpr size_t MIC_INPUT_SAMPLES = 320;       // 20 ms at the PDM driver's 16 kHz
+constexpr size_t MIC_OUTPUT_SAMPLES = 480;      // Resampled to 24 kHz for Realtime
 constexpr size_t MAX_DECODED_SAMPLES = 4096;
 constexpr size_t SPEAKER_CHUNK_SAMPLES = 480;   // 20 ms at 24 kHz
 constexpr UBaseType_t SPEAKER_QUEUE_LENGTH = 32;
@@ -57,29 +58,18 @@ size_t encodeBase64(const uint8_t *input, size_t inputLength,
   const size_t required = 4 * ((inputLength + 2) / 3) + 1;
   if (!input || !output || outputCapacity < required) return 0;
 
-  size_t in = 0;
   size_t out = 0;
-  while (in < inputLength) {
-    const uint32_t a = input[in++];
-    const uint32_t b = in < inputLength ? input[in++] : 0;
-    const uint32_t c = in < inputLength ? input[in++] : 0;
+  for (size_t i = 0; i < inputLength; i += 3) {
+    const size_t remaining = inputLength - i;
+    const uint32_t a = input[i];
+    const uint32_t b = remaining > 1 ? input[i + 1] : 0;
+    const uint32_t c = remaining > 2 ? input[i + 2] : 0;
     const uint32_t triple = (a << 16) | (b << 8) | c;
 
     output[out++] = base64Alphabet[(triple >> 18) & 0x3F];
     output[out++] = base64Alphabet[(triple >> 12) & 0x3F];
-    output[out++] = (in - 1 > inputLength)
-        ? '=' : base64Alphabet[(triple >> 6) & 0x3F];
-    output[out++] = (in > inputLength)
-        ? '=' : base64Alphabet[triple & 0x3F];
-
-    // Correct padding for the final one- or two-byte group.
-    const size_t remaining = inputLength - (in >= 3 ? in - 3 : 0);
-    if (remaining == 1) {
-      output[out - 2] = '=';
-      output[out - 1] = '=';
-    } else if (remaining == 2) {
-      output[out - 1] = '=';
-    }
+    output[out++] = remaining > 1 ? base64Alphabet[(triple >> 6) & 0x3F] : '=';
+    output[out++] = remaining > 2 ? base64Alphabet[triple & 0x3F] : '=';
   }
   output[out] = '\0';
   return out;
@@ -213,6 +203,8 @@ void onSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
   } else if (strcmp(eventType, "conversation.item.input_audio_transcription.completed") == 0) {
     const char *transcript = event["transcript"] | "";
     if (transcript[0]) userText = transcript;
+  } else if (strcmp(eventType, "response.created") == 0) {
+    assistantText = "";
   } else if (strcmp(eventType, "response.output_audio_transcript.delta") == 0) {
     const char *delta = event["delta"] | "";
     if (delta[0]) {
@@ -241,19 +233,33 @@ void onSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
 }
 
 void sendMicrophoneChunk() {
-  static int16_t samples[MIC_CHUNK_SAMPLES];
-  static char encoded[4 * ((MIC_CHUNK_SAMPLES * sizeof(int16_t) + 2) / 3) + 1];
+  static int16_t micSamples[MIC_INPUT_SAMPLES];
+  static int16_t resampled[MIC_OUTPUT_SAMPLES];
+  static char encoded[4 * ((MIC_OUTPUT_SAMPLES * sizeof(int16_t) + 2) / 3) + 1];
 
   if (!active || !sessionReady || speaking || !socket.isConnected()) return;
   if (millis() - lastMicSend < 18) return;
   lastMicSend = millis();
 
-  const size_t count = Audio::readSamples(samples, MIC_CHUNK_SAMPLES, 4);
-  if (count != MIC_CHUNK_SAMPLES) return;
+  const size_t count = Audio::readSamples(micSamples, MIC_INPUT_SAMPLES, 4);
+  if (count != MIC_INPUT_SAMPLES) return;
+
+  // Linear interpolation converts 16 kHz PDM mic samples to the 24 kHz
+  // PCM format required by the Realtime API.
+  for (size_t i = 0; i < MIC_OUTPUT_SAMPLES; ++i) {
+    const size_t positionNumerator = i * 2;
+    const size_t index = positionNumerator / 3;
+    const size_t fraction = positionNumerator % 3;
+    const int32_t first = micSamples[index];
+    const int32_t second = (index + 1 < MIC_INPUT_SAMPLES)
+        ? micSamples[index + 1] : first;
+    const int32_t interpolated = first + ((second - first) * static_cast<int32_t>(fraction)) / 3;
+    resampled[i] = static_cast<int16_t>(interpolated);
+  }
 
   const size_t encodedLength = encodeBase64(
-      reinterpret_cast<const uint8_t *>(samples),
-      count * sizeof(int16_t),
+      reinterpret_cast<const uint8_t *>(resampled),
+      MIC_OUTPUT_SAMPLES * sizeof(int16_t),
       encoded,
       sizeof(encoded));
   if (encodedLength == 0) return;
@@ -265,100 +271,4 @@ void sendMicrophoneChunk() {
   message += "\"}";
   socket.sendTXT(message);
 }
-}
 
-bool Voice::begin() {
-  if (initialized) return true;
-  if (!Audio::microphoneReady() || !Audio::speakerReady()) {
-    currentStatus = "MIC OR SPEAKER UNAVAILABLE";
-    return false;
-  }
-
-  speakerQueue = xQueueCreate(SPEAKER_QUEUE_LENGTH, sizeof(SpeakerChunk));
-  if (!speakerQueue) {
-    currentStatus = "AUDIO QUEUE UNAVAILABLE";
-    return false;
-  }
-
-  const BaseType_t taskCreated = xTaskCreate(
-      speakerTask, "4f_speaker", 4096, nullptr, 2, &speakerTaskHandle);
-  if (taskCreated != pdPASS) {
-    vQueueDelete(speakerQueue);
-    speakerQueue = nullptr;
-    currentStatus = "SPEAKER TASK UNAVAILABLE";
-    return false;
-  }
-
-  socket.onEvent(onSocketEvent);
-  socket.setReconnectInterval(5000);
-  socket.disableHeartbeat();
-  initialized = true;
-  return true;
-}
-
-bool Voice::start() {
-  if (!initialized && !begin()) return false;
-  if (!voiceConfigurationAvailable()) {
-    currentStatus = "VOICE CONFIGURATION REQUIRED";
-    return false;
-  }
-  if (active) return true;
-
-  active = true;
-  socketStarted = false;
-  sessionReady = false;
-  speaking = false;
-  outputComplete = false;
-  userText = "Listening for your voice...";
-  assistantText = "Hi. I'm 4F. What would you like to talk about?";
-  currentStatus = "CONNECTING WI-FI";
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);
-  WiFi.begin(VOICE_WIFI_SSID, VOICE_WIFI_PASSWORD);
-  return true;
-}
-
-void Voice::stop() {
-  active = false;
-  sessionReady = false;
-  speaking = false;
-  outputComplete = false;
-  Audio::setListening(false);
-  if (socketStarted) socket.disconnect();
-  socketStarted = false;
-  currentStatus = "VOICE SESSION STOPPED";
-}
-
-void Voice::tick() {
-  if (!initialized) return;
-  if (socketStarted) socket.loop();
-  if (!active) return;
-
-  if (WiFi.status() != WL_CONNECTED) {
-    currentStatus = "CONNECTING WI-FI";
-    return;
-  }
-
-  if (!socketStarted) {
-    String headers = "Origin: https://4f-device\r\nX-Device-Token: ";
-    headers += VOICE_DEVICE_TOKEN;
-    socket.setExtraHeaders(headers.c_str());
-    socket.beginSslWithCA(
-        VOICE_GATEWAY_HOST,
-        VOICE_GATEWAY_PORT,
-        VOICE_GATEWAY_PATH,
-        VOICE_GATEWAY_CA_CERT);
-    socketStarted = true;
-    currentStatus = "CONNECTING SECURE VOICE";
-    return;
-  }
-
-  sendMicrophoneChunk();
-}
-
-bool Voice::isActive() { return active; }
-bool Voice::isConnected() { return sessionReady; }
-bool Voice::isSpeaking() { return speaking; }
-String Voice::status() { return currentStatus; }
-String Voice::lastUserMessage() { return userText; }
-String Voice::lastAssistantMessage() { return assistantText; }
